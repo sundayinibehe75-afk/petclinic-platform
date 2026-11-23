@@ -1,0 +1,4 @@
+# Values for the prod environment's input variables.
+# terraform.tfvars is gitignored (may hold sensitive values);
+# terraform.tfvars.example is the committed template — copy it to terraform.tfvars.
+# Variable values are added in PETPLAT-5.
