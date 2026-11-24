@@ -5,3 +5,8 @@
 aws_region  = "eu-central-1"
 environment = "prod"
 project     = "petclinic"
+
+# Networking (non-overlapping with the other environment)
+vpc_cidr            = "10.1.0.0/16"
+public_subnet_cidrs = ["10.1.1.0/24", "10.1.2.0/24"]
+availability_zones  = ["eu-central-1a", "eu-central-1b"]

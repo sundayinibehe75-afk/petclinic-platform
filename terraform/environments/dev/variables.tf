@@ -22,3 +22,24 @@ variable "project" {
   type        = string
   default     = "petclinic"
 }
+
+# --- Networking (PETPLAT-9) -----------------------------------------------------
+# Spec: docs/technical-spec.md#cidr-allocation
+
+variable "vpc_cidr" {
+  description = "CIDR block for the dev VPC (must not overlap the other environment)"
+  type        = string
+  default     = "10.0.0.0/16"
+}
+
+variable "public_subnet_cidrs" {
+  description = "Public subnet CIDRs, one per AZ (same order as availability_zones)"
+  type        = list(string)
+  default     = ["10.0.1.0/24", "10.0.2.0/24"]
+}
+
+variable "availability_zones" {
+  description = "Availability zones for the public subnets"
+  type        = list(string)
+  default     = ["eu-central-1a", "eu-central-1b"]
+}
