@@ -105,3 +105,39 @@ variable "eks_cluster_log_retention_days" {
   type        = number
   default     = 7
 }
+
+# --- ECR (PETPLAT-20) ---------------------------------------------------------------
+# Spec: docs/technical-spec.md#ecr-container-registry
+
+variable "ecr_service_names" {
+  description = "Services that get an ECR repository petclinic-dev/{service}"
+  type        = list(string)
+  default = [
+    "config-server",
+    "discovery-server",
+    "api-gateway",
+    "customers-service",
+    "visits-service",
+    "vets-service",
+    "genai-service",
+    "admin-server",
+  ]
+}
+
+variable "ecr_image_tag_mutability" {
+  description = "ECR tag mutability for dev (MUTABLE — the same tag can be re-pushed during development)"
+  type        = string
+  default     = "MUTABLE"
+}
+
+variable "ecr_keep_tagged_images" {
+  description = "Lifecycle policy: tagged images kept per dev repository (CI rebuilds images often; 10 is plenty)"
+  type        = number
+  default     = 10
+}
+
+variable "ecr_force_delete" {
+  description = "Allow destroying dev ECR repositories that still contain images"
+  type        = bool
+  default     = true
+}

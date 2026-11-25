@@ -105,3 +105,49 @@ variable "eks_cluster_log_retention_days" {
   type        = number
   default     = 30
 }
+
+# --- ECR (PETPLAT-19) ---------------------------------------------------------------
+# Spec: docs/technical-spec.md#ecr-container-registry
+
+variable "ecr_service_names" {
+  description = "Services that get an ECR repository petclinic-prod/{service}"
+  type        = list(string)
+  default = [
+    "config-server",
+    "discovery-server",
+    "api-gateway",
+    "customers-service",
+    "visits-service",
+    "vets-service",
+    "genai-service",
+    "admin-server",
+  ]
+}
+
+variable "ecr_image_tag_mutability" {
+  description = "ECR tag mutability for prod (IMMUTABLE — deployed tags can never be overwritten)"
+  type        = string
+  default     = "IMMUTABLE"
+
+  validation {
+    condition     = var.ecr_image_tag_mutability == "IMMUTABLE"
+    error_message = "Prod ECR tags must be IMMUTABLE (a deployed tag must never be re-pointed)."
+  }
+}
+
+variable "ecr_keep_tagged_images" {
+  description = "Lifecycle policy: tagged images kept per prod repository (prod syncs manually, so the running image and rollback targets must survive more CI pushes)"
+  type        = number
+  default     = 30
+}
+
+variable "ecr_force_delete" {
+  description = "Allow destroying prod ECR repositories that still contain images"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.ecr_force_delete == false
+    error_message = "Prod ECR repositories must not be force-deleted (they hold release images)."
+  }
+}

@@ -86,3 +86,25 @@ output "eks_kubeconfig_command" {
   description = "Run this to point kubectl at the dev cluster"
   value       = module.eks.kubeconfig_command
 }
+
+# --- ECR (PETPLAT-20) ---
+
+output "ecr_repository_urls" {
+  description = "Map of service => ECR repository URL for dev"
+  value       = module.ecr.repository_urls
+}
+
+output "ecr_repository_arns" {
+  description = "Map of service => ECR repository ARN for dev"
+  value       = module.ecr.repository_arns
+}
+
+output "ecr_registry_url" {
+  description = "ECR registry host for docker login"
+  value       = module.ecr.registry_url
+}
+
+output "ecr_registry_namespace_url" {
+  description = "Registry + namespace for helm-values/dev.yaml image.registry"
+  value       = module.ecr.registry_namespace_url
+}

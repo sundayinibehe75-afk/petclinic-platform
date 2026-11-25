@@ -253,6 +253,8 @@ Add-on versions pinned (not `latest`). Resolve conflicts strategy: `OVERWRITE` f
 | Tag Mutability | `MUTABLE` | `IMMUTABLE` |
 | Image Scanning | Scan-on-push enabled | Scan-on-push enabled |
 | Encryption | AES256 (default) | AES256 (default) |
+| Lifecycle: tagged images kept | 10 (`ecr_keep_tagged_images`) | 30 (rollback window: prod syncs manually) |
+| Lifecycle: untagged expiry | 7 days | 7 days |
 
 ### Repositories (8 per environment)
 
@@ -287,14 +289,28 @@ docker push {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{servic
 
 ### Lifecycle Policies
 
+Applied to every repository (`aws_ecr_lifecycle_policy`, PETPLAT-19). Rules run by priority; an image expired by rule 1 is not counted by rule 2. The rule 2 `countNumber` is `keep_tagged_images`: **10 in dev, 30 in prod**, so an image prod still runs (manual sync) or may roll back to is not expired by newer CI pushes. Shown with the dev value:
+
 ```json
 {
   "rules": [
     {
       "rulePriority": 1,
-      "description": "Keep last 10 images",
+      "description": "Expire untagged images 7 days after push",
       "selection": {
-        "tagStatus": "any",
+        "tagStatus": "untagged",
+        "countType": "sinceImagePushed",
+        "countUnit": "days",
+        "countNumber": 7
+      },
+      "action": { "type": "expire" }
+    },
+    {
+      "rulePriority": 2,
+      "description": "Keep the last 10 tagged images",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPatternList": ["*"],
         "countType": "imageCountMoreThan",
         "countNumber": 10
       },
@@ -1156,18 +1172,21 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | Input Variable | Type | Description | Default |
 |---------------|------|-------------|---------|
 | `project` | string | Project name | `"petclinic"` |
+| `environment` | string | Environment name (dev/prod) | — |
 | `service_names` | list(string) | Service names for repos | — |
+| `image_tag_mutability` | string | Tag mutability (`MUTABLE` dev, `IMMUTABLE` prod) | `"MUTABLE"` |
+| `keep_tagged_images` | number | Tagged images kept per repo (env sets 10 dev / 30 prod) | `10` |
+| `untagged_expiry_days` | number | Days before untagged images expire | `7` |
+| `force_delete` | bool | Allow deleting repos that still hold images (`true` dev, `false` prod) | `false` |
 | `tags` | map(string) | Additional tags | `{}` |
-
-| Output | Type | Description |
-|--------|------|-------------|
-| `environment` | string | Environment name | — |
-| `image_tag_mutability` | string | Tag mutability | `"MUTABLE"` |
 
 | Output | Type | Description |
 |--------|------|-------------|
 | `repository_urls` | map(string) | Map of service_name → ECR repository URL |
 | `repository_arns` | map(string) | Map of service_name → ECR repository ARN |
+| `repository_names` | map(string) | Map of service_name → repository name |
+| `registry_url` | string | Registry host for `docker login` |
+| `registry_namespace_url` | string | Registry + `petclinic-{env}` (Helm `image.registry`) |
 
 > **Note:** ECR repos are created per environment (`petclinic-dev/`, `petclinic-prod/`). Tag mutability is MUTABLE for dev, IMMUTABLE for prod.
 

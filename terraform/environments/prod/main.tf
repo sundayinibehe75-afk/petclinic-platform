@@ -74,3 +74,18 @@ module "eks" {
   node_desired_size   = var.eks_node_desired_size
   node_disk_size      = var.eks_node_disk_size
 }
+
+# Container registry: one private ECR repo per service under petclinic-prod/ (PETPLAT-19).
+# Spec: docs/technical-spec.md#ecr-container-registry
+module "ecr" {
+  source = "../../modules/ecr"
+
+  project              = var.project
+  environment          = var.environment
+  service_names        = var.ecr_service_names
+  image_tag_mutability = var.ecr_image_tag_mutability
+  keep_tagged_images   = var.ecr_keep_tagged_images
+
+  # Prod: a destroy fails while a repo still holds images (protects releases).
+  force_delete = var.ecr_force_delete
+}
