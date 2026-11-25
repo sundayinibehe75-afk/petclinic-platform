@@ -29,3 +29,60 @@ output "alb_sg_id" {
   description = "ID of the ALB security group"
   value       = module.vpc.alb_sg_id
 }
+
+# --- EKS (PETPLAT-15) ---
+
+output "eks_cluster_name" {
+  description = "Name of the dev EKS cluster"
+  value       = module.eks.cluster_name
+}
+
+output "eks_cluster_endpoint" {
+  description = "Kubernetes API endpoint of the dev cluster"
+  value       = module.eks.cluster_endpoint
+}
+
+output "eks_cluster_ca_certificate" {
+  description = "Base64 CA certificate of the dev cluster (public)"
+  value       = module.eks.cluster_ca_certificate
+}
+
+output "eks_oidc_provider_url" {
+  description = "OIDC issuer URL of the dev cluster"
+  value       = module.eks.oidc_provider_url
+}
+
+output "eks_node_role_arn" {
+  description = "IAM role ARN of the dev worker nodes"
+  value       = module.eks.node_role_arn
+}
+
+output "eks_oidc_provider_arn" {
+  description = "OIDC provider ARN for IRSA roles"
+  value       = module.eks.oidc_provider_arn
+}
+
+output "eks_node_group_name" {
+  description = "Name of the dev managed node group"
+  value       = module.eks.node_group_name
+}
+
+output "eks_ebs_csi_role_arn" {
+  description = "IRSA role ARN of the EBS CSI driver"
+  value       = module.eks.ebs_csi_role_arn
+}
+
+output "eks_public_access_cidrs" {
+  description = "CIDRs allowed to reach the dev EKS API endpoint (auto-detected IP + extras)"
+  value       = local.eks_public_access_cidrs
+}
+
+output "eks_extra_public_access_cidrs" {
+  description = "Extra (not auto-detected) EKS API CIDRs; read by scripts/update-eks-ip.sh"
+  value       = var.eks_extra_public_access_cidrs
+}
+
+output "eks_kubeconfig_command" {
+  description = "Run this to point kubectl at the dev cluster"
+  value       = module.eks.kubeconfig_command
+}

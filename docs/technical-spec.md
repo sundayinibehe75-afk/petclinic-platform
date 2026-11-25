@@ -188,8 +188,8 @@ Four security groups per environment. Security groups are the **primary access c
 | Parameter | Dev | Prod |
 |-----------|-----|------|
 | Cluster Name | `petclinic-dev` | `petclinic-prod` |
-| Kubernetes Version | `1.29` | `1.29` |
-| API Server Endpoint | Public | Public |
+| Kubernetes Version | `1.37` (standard support until 2027-12; `upgrade_policy = STANDARD`) | `1.37` (same) |
+| API Server Endpoint | Public (allowlist: operator IP auto-detected at plan time + `eks_extra_public_access_cidrs`) + private (used by nodes) | Same |
 | Authentication Mode | `API_AND_CONFIG_MAP` | `API_AND_CONFIG_MAP` |
 | Cluster Logging | `api`, `audit`, `authenticator` | `api`, `audit`, `authenticator` |
 | Subnets | Public (AZ a + b) | Public (AZ a + b) |
@@ -216,7 +216,7 @@ Created from EKS cluster identity issuer URL. Required for IRSA (IAM Roles for S
 | Max Size | 4 | 4 |
 | Desired Size | 2 | 2 |
 | Disk Size | 20 GB | 20 GB |
-| AMI Type | `AL2_ARM_64` | `AL2_ARM_64` |
+| AMI Type | `AL2023_ARM_64_STANDARD` (no AL2 AMIs for K8s >= 1.33) | `AL2023_ARM_64_STANDARD` |
 
 > **Cost note:** t4g.small instances (2 vCPU, 2 GiB) are eligible for the AWS Graviton free trial (750 hrs/month until Dec 2026). Both dev and prod use identical sizing — this is a cost optimization for a learning project. In production, you would use larger instances (e.g., m7g.xlarge). Students should understand this trade-off.
 
@@ -234,7 +234,7 @@ Created from EKS cluster identity issuer URL. Required for IRSA (IAM Roles for S
 |--------|---------|---------------|
 | `coredns` | Cluster DNS | No |
 | `kube-proxy` | Network proxy | No |
-| `vpc-cni` | Pod networking | No |
+| `vpc-cni` | Pod networking; prefix delegation (t4g.small max pods 11 → 110) + NetworkPolicy enforcement | No |
 | `aws-ebs-csi-driver` | EBS PersistentVolumes (Prometheus, Grafana) | Yes (`AmazonEBSCSIDriverPolicy`) |
 
 Add-on versions pinned (not `latest`). Resolve conflicts strategy: `OVERWRITE` for initial setup.
@@ -977,7 +977,7 @@ Five IAM Roles for Service Accounts, each with OIDC trust policy scoped to a spe
 |----------|-------------------|----------------------|-----|
 | RDS MySQL | KMS (AWS default key) | SSL available (not enforced by default) | AWS managed |
 | S3 (state bucket) | SSE-S3 (AES256) | HTTPS enforced | AWS managed |
-| EBS Volumes | Default encryption enabled | N/A | AWS managed |
+| EBS Volumes | Default encryption enabled (account-wide, `scripts/bootstrap-state.sh`); node root volumes also `encrypted = true` in the launch template | N/A | AWS managed |
 | ECR Images | AES256 | HTTPS | AWS managed |
 | Secrets Manager | KMS (AWS default `aws/secretsmanager` key) | HTTPS | AWS managed |
 | ALB | N/A | TLS termination (ACM cert) | ACM |
@@ -1125,12 +1125,12 @@ No NAT Gateway cost ($0 saved vs ~$35-65/mo with NAT).
 |---------------|------|-------------|---------|
 | `project` | string | Project name | `"petclinic"` |
 | `environment` | string | Environment | — |
-| `cluster_version` | string | Kubernetes version | `"1.29"` |
+| `cluster_version` | string | Kubernetes version | `"1.37"` |
 | `subnet_ids` | list(string) | Subnet IDs for cluster | — |
 | `cluster_sg_id` | string | Cluster security group ID | — |
 | `node_sg_id` | string | Node security group ID | — |
 | `node_instance_types` | list(string) | Instance types for nodes | `["t4g.small"]` |
-| `node_ami_type` | string | AMI type for nodes | `"AL2_ARM_64"` |
+| `node_ami_type` | string | AMI type for nodes | `"AL2023_ARM_64_STANDARD"` |
 | `node_min_size` | number | Min node count | `2` |
 | `node_max_size` | number | Max node count | `4` |
 | `node_desired_size` | number | Desired node count | `2` |

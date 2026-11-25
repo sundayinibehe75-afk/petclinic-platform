@@ -7,6 +7,8 @@ set -euo pipefail
 # Creates (once) the shared resources Terraform needs BEFORE it can run:
 #   - S3 bucket   petclinic-terraform-state-{account-id}  (stores state files)
 #   - DynamoDB    petclinic-terraform-locks               (state locking)
+#   - EBS encryption by default for the region (account-wide setting, so it
+#     lives here rather than in a dev/prod state that may be destroyed)
 #
 # Why a script and not Terraform? Terraform needs the bucket to store its own
 # state, so the bucket cannot be created by the Terraform that uses it
@@ -119,6 +121,17 @@ else
            "Key=ManagedBy,Value=${TAG_MANAGED_BY}" >/dev/null
   echo "[ddb] Waiting for table to become ACTIVE..."
   aws dynamodb wait table-exists --table-name "$TABLE_NAME" --region "$REGION"
+fi
+
+# --- 3. EBS encryption by default --------------------------------------------
+# Account + region setting: every new EBS volume (node disks, PersistentVolumes
+# from the EBS CSI driver) is encrypted with the AWS-managed aws/ebs key.
+# Existing volumes are not changed. Spec: Security Controls > Encryption Matrix.
+if [[ "$(aws ec2 get-ebs-encryption-by-default --region "$REGION" --query EbsEncryptionByDefault --output text)" == "True" ]]; then
+  echo "[ebs] Encryption by default already enabled — skipping"
+else
+  echo "[ebs] Enabling EBS encryption by default in ${REGION}..."
+  aws ec2 enable-ebs-encryption-by-default --region "$REGION" >/dev/null
 fi
 
 # --- Summary -----------------------------------------------------------------

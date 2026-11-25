@@ -43,3 +43,65 @@ variable "availability_zones" {
   type        = list(string)
   default     = ["eu-central-1a", "eu-central-1b"]
 }
+
+# --- EKS (PETPLAT-17) ----------------------------------------------------------------
+# Spec: docs/technical-spec.md#eks-cluster
+
+variable "cluster_version" {
+  description = "Kubernetes version for the prod cluster (must be in EKS standard support)"
+  type        = string
+  default     = "1.37"
+}
+
+variable "eks_auto_detect_my_ip" {
+  description = "Add the public IP of the machine running Terraform (as /32) to the EKS API allowlist, detected at plan time"
+  type        = bool
+  default     = true
+}
+
+variable "eks_extra_public_access_cidrs" {
+  description = "Extra CIDRs allowed to reach the public EKS API endpoint, in addition to the auto-detected IP (e.g. office or VPN)"
+  type        = list(string)
+  default     = []
+}
+
+variable "eks_cluster_admin_principal_arns" {
+  description = "IAM user/role ARNs given cluster-admin through EKS access entries. Set in terraform.tfvars"
+  type        = list(string)
+}
+
+variable "eks_node_instance_types" {
+  description = "Instance types for the prod node group (ARM/Graviton)"
+  type        = list(string)
+  default     = ["t4g.small"]
+}
+
+variable "eks_node_min_size" {
+  description = "Minimum number of prod worker nodes"
+  type        = number
+  default     = 2
+}
+
+variable "eks_node_max_size" {
+  description = "Maximum number of prod worker nodes"
+  type        = number
+  default     = 4
+}
+
+variable "eks_node_desired_size" {
+  description = "Desired number of prod worker nodes"
+  type        = number
+  default     = 2
+}
+
+variable "eks_node_disk_size" {
+  description = "Root volume size (GiB) per prod worker node"
+  type        = number
+  default     = 20
+}
+
+variable "eks_cluster_log_retention_days" {
+  description = "Retention (days) for the prod EKS control plane logs (api, audit, authenticator)"
+  type        = number
+  default     = 30
+}
