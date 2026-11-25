@@ -141,3 +141,54 @@ variable "ecr_force_delete" {
   type        = bool
   default     = true
 }
+
+# --- RDS (PETPLAT-25) ---------------------------------------------------------
+# Spec: docs/technical-spec.md#rds-database
+
+variable "rds_instance_class" {
+  description = "RDS instance class for dev"
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "rds_multi_az" {
+  description = "Multi-AZ for dev (false: single-AZ to save cost; real production would enable it)"
+  type        = bool
+  default     = false
+}
+
+variable "rds_backup_retention_period" {
+  description = "Automated backup retention in days for dev"
+  type        = number
+  default     = 7
+}
+
+variable "rds_skip_final_snapshot" {
+  description = "Skip the final snapshot on delete for dev (dev data is disposable)"
+  type        = bool
+  default     = true
+}
+
+variable "rds_deletion_protection" {
+  description = "Deletion protection for the dev RDS instance"
+  type        = bool
+  default     = false
+}
+
+variable "rds_apply_immediately" {
+  description = "Apply dev RDS changes immediately instead of in the maintenance window"
+  type        = bool
+  default     = true
+}
+
+variable "rds_secret_recovery_window_days" {
+  description = "Recovery window for the dev RDS credentials secret (0 = delete at once, so a destroyed dev can be recreated with the same secret name)"
+  type        = number
+  default     = 0
+}
+
+variable "rds_log_retention_days" {
+  description = "Retention (days) for the dev RDS error log in CloudWatch"
+  type        = number
+  default     = 7
+}

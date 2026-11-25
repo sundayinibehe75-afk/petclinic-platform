@@ -89,3 +89,25 @@ module "ecr" {
   # Prod: a destroy fails while a repo still holds images (protects releases).
   force_delete = var.ecr_force_delete
 }
+
+# Database: RDS MySQL 8.4 + credentials in Secrets Manager (PETPLAT-27).
+# Spec: docs/technical-spec.md#rds-database
+module "rds" {
+  source = "../../modules/rds"
+
+  project     = var.project
+  environment = var.environment
+
+  subnet_ids        = module.vpc.public_subnet_ids
+  security_group_id = module.vpc.rds_sg_id
+
+  instance_class          = var.rds_instance_class
+  multi_az                = var.rds_multi_az
+  backup_retention_period = var.rds_backup_retention_period
+  skip_final_snapshot     = var.rds_skip_final_snapshot
+  deletion_protection     = var.rds_deletion_protection
+  apply_immediately       = var.rds_apply_immediately
+
+  secret_recovery_window_days = var.rds_secret_recovery_window_days
+  log_retention_days          = var.rds_log_retention_days
+}

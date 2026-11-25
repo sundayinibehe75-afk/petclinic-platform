@@ -332,16 +332,20 @@ ECR Private: 500 MB free tier, then $0.10/GB/month. With 8 services at ~200 MB e
 
 | Parameter | Dev | Prod |
 |-----------|-----|------|
-| Engine | MySQL 8.0 | MySQL 8.0 |
+| Engine | MySQL 8.4 LTS (standard support until 2029-07; 8.0 is in paid Extended Support since 2026-08) | MySQL 8.4 LTS |
+| Extended Support | Disabled (`engine_lifecycle_support`) | Disabled |
 | Instance Class | `db.t4g.micro` | `db.t4g.micro` |
 | Multi-AZ | `false` | `false` (single-AZ, cost optimization for learning) |
+| Publicly Accessible | `false` (public subnet, no public IP) | `false` |
 | Allocated Storage | 20 GB | 20 GB |
-| Max Allocated Storage (autoscaling) | 20 GB | 20 GB |
+| Max Allocated Storage (autoscaling) | 30 GB (grows only when free space runs low) | 30 GB |
 | Storage Type | `gp2` | `gp2` |
 | Storage Encrypted | `true` (AWS default KMS key) | `true` (AWS default KMS key) |
-| Backup Retention | 7 days | 7 days |
-| Skip Final Snapshot | `true` | `true` |
+| Backup Retention | 7 days | 30 days |
+| Skip Final Snapshot | `true` | `false` (final snapshot `petclinic-prod-mysql-final`) |
 | Deletion Protection | `false` | `false` |
+| TLS | Required (`require_secure_transport = 1`) | Required |
+| Log Export | `error` log → CloudWatch, 7-day retention | `error` log, 30-day retention |
 
 > **Cost note:** db.t4g.micro (2 vCPU, 1 GiB) is AWS RDS free tier eligible (750 hrs/month for 12 months, 20 GB gp2 storage). Both dev and prod use identical sizing — this is a cost optimization for a learning project. In production, you would use db.r7g.large or higher with Multi-AZ, gp3 storage, 30-day backups, deletion protection, and a final snapshot. Students should understand these implications.
 | DB Identifier | `petclinic-dev-mysql` | `petclinic-prod-mysql` |
@@ -354,6 +358,7 @@ ECR Private: 500 MB free tier, then $0.10/GB/month. With 8 services at ~200 MB e
 |-----------|-------|---------|
 | `character_set_server` | `utf8mb4` | Full Unicode support |
 | `collation_server` | `utf8mb4_unicode_ci` | Unicode collation |
+| `require_secure_transport` | `1` | Reject unencrypted connections |
 
 ### Database Schema
 
@@ -391,7 +396,7 @@ All three database services use a shared `petclinic` database. Each service's sc
 2. **Vets Service** schema — creates `vets`, `specialties`, `vet_specialties` (independent)
 3. **Visits Service** schema — creates `visits` (depends on `pets` from step 1)
 
-**Strategy:** Let Spring Boot auto-initialize schemas on first startup with `spring.sql.init.mode=always` and `mysql` profile. The init order is enforced by deploying customers-service before visits-service.
+**Strategy:** Let Spring Boot auto-initialize schemas on first startup with `spring.sql.init.mode=always` and `mysql` profile. The init order is enforced by deploying customers-service before visits-service. Terraform creates the empty `petclinic` database (`db_name`). See ADR-0012.
 
 ### Connection String Format
 
@@ -991,7 +996,7 @@ Five IAM Roles for Service Accounts, each with OIDC trust policy scoped to a spe
 
 | Resource | Encryption at Rest | Encryption in Transit | Key |
 |----------|-------------------|----------------------|-----|
-| RDS MySQL | KMS (AWS default key) | SSL available (not enforced by default) | AWS managed |
+| RDS MySQL | KMS (AWS default key) | TLS required (`require_secure_transport = 1`) | AWS managed |
 | S3 (state bucket) | SSE-S3 (AES256) | HTTPS enforced | AWS managed |
 | EBS Volumes | Default encryption enabled (account-wide, `scripts/bootstrap-state.sh`); node root volumes also `encrypted = true` in the launch template | N/A | AWS managed |
 | ECR Images | AES256 | HTTPS | AWS managed |
@@ -1202,7 +1207,17 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | `security_group_id` | string | RDS security group ID | — |
 | `instance_class` | string | RDS instance class | `"db.t4g.micro"` |
 | `allocated_storage` | number | Initial storage in GB | `20` |
-| `max_allocated_storage` | number | Max autoscale storage in GB | `20` |
+| `max_allocated_storage` | number | Max autoscale storage in GB (must exceed `allocated_storage` to enable autoscaling) | `30` |
+| `engine_version` | string | MySQL version | `"8.4"` |
+| `parameter_group_family` | string | Parameter group family | `"mysql8.4"` |
+| `secret_recovery_window_days` | number | Secret recovery window (0 dev, 30 prod) | `30` |
+| `apply_immediately` | bool | Apply changes now vs maintenance window | `false` |
+| `db_name` | string | Shared application database | `"petclinic"` |
+| `master_username` | string | Master username | `"petclinic"` |
+| `password_length` | number | Generated password length (16-41) | `24` |
+| `storage_type` | string | Storage type | `"gp2"` |
+| `ca_cert_identifier` | string | Pinned server CA | `"rds-ca-rsa2048-g1"` |
+| `log_retention_days` | number | Error log retention (7 dev, 30 prod) | `7` |
 | `multi_az` | bool | Multi-AZ deployment | `false` |
 | `backup_retention_period` | number | Backup retention in days | `7` |
 | `skip_final_snapshot` | bool | Skip final snapshot on delete | `true` |
@@ -1215,6 +1230,10 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | `port` | number | RDS port (3306) |
 | `db_instance_id` | string | RDS instance ID |
 | `secret_arn` | string | Secrets Manager secret ARN for RDS credentials |
+| `secret_name` | string | `petclinic/{env}/rds-credentials` |
+| `db_instance_arn` | string | RDS instance ARN |
+| `db_name` | string | Database name (`petclinic`) |
+| `jdbc_url` | string | `jdbc:mysql://{endpoint}:3306/petclinic` |
 
 ### Module: `dns`
 
@@ -1556,3 +1575,4 @@ Architecture Decision Records are stored in `docs/adr/`.
 | ADR-0009 | Karpenter over Cluster Autoscaler | Accepted | Faster node provisioning, better Spot diversification, EC2 Fleet API. Industry trend replacing CAS. Trade-off: more complex IAM setup. |
 | ADR-0010 | ECR Private (production-correct pattern) | Accepted | Private ECR teaches the production pattern: IAM-controlled access, lifecycle policies, scan-on-push, tag immutability. Cost: ~$1/month — negligible. |
 | ADR-0011 | Secrets Manager for secrets storage | Accepted | Industry-standard secrets management ($0.40/secret/month, ~$1.20 total). Built-in rotation capability, fine-grained IAM. Teaches students the production-grade approach. |
+| ADR-0012 | Schema initialization via Spring Boot auto-init | Accepted | Each DB service runs its idempotent `schema.sql`/`data.sql` on startup (`mysql` profile). Terraform creates the empty `petclinic` DB; customers-service starts before visits-service (FK). See `docs/adr/0012-database-schema-initialization.md`. |

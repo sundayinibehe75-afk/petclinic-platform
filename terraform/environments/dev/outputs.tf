@@ -108,3 +108,35 @@ output "ecr_registry_namespace_url" {
   description = "Registry + namespace for helm-values/dev.yaml image.registry"
   value       = module.ecr.registry_namespace_url
 }
+
+# --- RDS (PETPLAT-25) ---
+
+output "rds_endpoint" {
+  description = "RDS endpoint hostname for dev"
+  value       = module.rds.endpoint
+}
+
+output "rds_port" {
+  description = "RDS port for dev"
+  value       = module.rds.port
+}
+
+output "rds_db_instance_id" {
+  description = "RDS instance identifier for dev"
+  value       = module.rds.db_instance_id
+}
+
+output "rds_jdbc_url" {
+  description = "JDBC URL for the dev services (SPRING_DATASOURCE_URL)"
+  value       = module.rds.jdbc_url
+}
+
+output "rds_secret_arn" {
+  description = "ARN of petclinic/dev/rds-credentials (for ESO)"
+  value       = module.rds.secret_arn
+}
+
+output "rds_secret_name" {
+  description = "Name of the dev RDS credentials secret"
+  value       = module.rds.secret_name
+}

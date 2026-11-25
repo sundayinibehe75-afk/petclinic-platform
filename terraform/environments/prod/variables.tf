@@ -151,3 +151,54 @@ variable "ecr_force_delete" {
     error_message = "Prod ECR repositories must not be force-deleted (they hold release images)."
   }
 }
+
+# --- RDS (PETPLAT-27) ---------------------------------------------------------
+# Spec: docs/technical-spec.md#rds-database
+
+variable "rds_instance_class" {
+  description = "RDS instance class for prod"
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "rds_multi_az" {
+  description = "Multi-AZ for prod (false: single-AZ to save cost; real production would enable it)"
+  type        = bool
+  default     = false
+}
+
+variable "rds_backup_retention_period" {
+  description = "Automated backup retention in days for prod"
+  type        = number
+  default     = 30
+}
+
+variable "rds_skip_final_snapshot" {
+  description = "Skip the final snapshot on delete for prod (a final snapshot is kept when the instance is deleted)"
+  type        = bool
+  default     = false
+}
+
+variable "rds_deletion_protection" {
+  description = "Deletion protection for the prod RDS instance"
+  type        = bool
+  default     = false
+}
+
+variable "rds_apply_immediately" {
+  description = "Apply prod RDS changes immediately instead of in the maintenance window"
+  type        = bool
+  default     = false
+}
+
+variable "rds_secret_recovery_window_days" {
+  description = "Recovery window for the prod RDS credentials secret (a deleted secret stays recoverable for 30 days)"
+  type        = number
+  default     = 30
+}
+
+variable "rds_log_retention_days" {
+  description = "Retention (days) for the prod RDS error log in CloudWatch"
+  type        = number
+  default     = 30
+}

@@ -11,6 +11,8 @@
 - [EKS: Allow your new IP on the API endpoint](#procedure-allow-your-new-ip-on-the-api-endpoint) (PETPLAT-14)
 - [EKS: Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions) (PETPLAT-84)
 - [EKS: Check pod capacity (prefix delegation)](#procedure-check-pod-capacity-prefix-delegation) (PETPLAT-84)
+- [RDS: Connect to the database from the cluster](#procedure-connect-to-the-database-from-the-cluster) (PETPLAT-24, PETPLAT-26)
+- [RDS: Rotate the RDS master password](#procedure-rotate-the-rds-master-password) (PETPLAT-23)
 
 ---
 
@@ -163,3 +165,85 @@ The `vpc-cni` add-on runs with prefix delegation (`ENABLE_PREFIX_DELEGATION=true
 - To turn prefix delegation off, set `enable_prefix_delegation = false` in the module call, apply, then roll the nodes the same way.
 
 > Prefix delegation needs free, contiguous `/28` blocks in the subnets. The `/24` public subnets hold 16 such blocks each. That is plenty for 2–4 nodes, but RDS and ALB IPs in the same subnets can fragment them over time.
+
+---
+
+## RDS
+
+`petclinic-{env}-mysql` (MySQL 8.4, `terraform/modules/rds/`) sits in the public subnets but has **no public IP** (`publicly_accessible = false`). Its security group only allows 3306 from the EKS node SG, so you can only reach it from inside the cluster. TLS is required (`require_secure_transport = 1`). Credentials live in Secrets Manager as `petclinic/{env}/rds-credentials` (`{"username","password"}`). Schema initialization: see [ADR-0012](adr/0012-database-schema-initialization.md).
+
+### Procedure: Connect to the database from the cluster
+
+**When:** Verifying a new RDS instance (PETPLAT-26), checking that tables exist (PETPLAT-24), or debugging a service's database errors
+**Who:** Cluster admin (kubectl) with `secretsmanager:GetSecretValue` on `petclinic/{env}/*`
+**Time:** 5 minutes
+
+**Steps:**
+1. Get the endpoint and the username, then copy the password to the clipboard without printing it:
+   ```bash
+   terraform -chdir=terraform/environments/dev output -raw rds_endpoint
+   aws secretsmanager get-secret-value --secret-id petclinic/dev/rds-credentials --region eu-central-1 --query SecretString --output text | jq -r .username
+   aws secretsmanager get-secret-value --secret-id petclinic/dev/rds-credentials --region eu-central-1 --query SecretString --output text | jq -r .password | clip      # Windows (Git Bash); macOS: pbcopy; Linux: xclip -selection clipboard
+   ```
+   Never put the password on a command line (for example `mysql -p<password>`). It would show up in shell history, `ps` and the pod spec.
+2. Start a throwaway MySQL client pod. It runs on a node, so it passes the RDS security group:
+   ```bash
+   kubectl run mysql-client --rm -it --restart=Never --image=mysql:8.4 -n default --      mysql -h <rds-endpoint> -P 3306 -u petclinic -p --ssl-mode=REQUIRED petclinic
+   ```
+   Enter the password when prompted. It is not stored in the pod spec.
+3. Run the checks:
+   ```sql
+   SELECT VERSION(), @@character_set_server, @@collation_server, @@require_secure_transport;
+   SHOW STATUS LIKE 'Ssl_cipher';
+   SHOW TABLES;
+   ```
+4. Type `exit`. The pod is deleted automatically (`--rm`).
+
+**Verify:**
+- Step 3 shows `8.4.x`, `utf8mb4`, `utf8mb4_unicode_ci`, `require_secure_transport = 1`, and a non-empty `Ssl_cipher`.
+- After the services have started, `SHOW TABLES;` lists 7 tables: `owners`, `pets`, `specialties`, `types`, `vet_specialties`, `vets`, `visits`.
+- From your laptop, `nc -vz <rds-endpoint> 3306` times out. That is expected: there is no public IP and the SG blocks it.
+
+**Rollback:**
+- Nothing to roll back. If the pod is left behind: `kubectl delete pod mysql-client -n default`.
+- Clear the clipboard afterwards (copy something else).
+
+> **Session user:** this logs in as the RDS master user (full DDL/DML), the same user the services use (ADR-0012). Run read-only queries only.
+
+### Procedure: Rotate the RDS master password
+
+**When:** Suspected credential exposure, or on a schedule (no rotation Lambda yet)
+**Who:** Someone allowed to run `terraform apply` for the environment
+**Time:** 10 minutes, plus a pod restart
+
+**Steps:**
+1. Plan the replacement of the generated password and save the plan:
+   ```bash
+   terraform -chdir=terraform/environments/{env} plan -replace=module.rds.random_password.master -out plan.out
+   ```
+   Expect `random_password.master` to be replaced, and `aws_db_instance.main` (password) and `aws_secretsmanager_secret_version.rds` to be updated in place. Nothing should be destroyed.
+2. Apply the saved plan:
+   ```bash
+   terraform -chdir=terraform/environments/{env} apply plan.out
+   ```
+   RDS applies a master password change right away, even when `apply_immediately = false`.
+3. Make the K8s Secret pick up the new value now, instead of waiting for the next 1h refresh, then restart the database services:
+   ```bash
+   kubectl annotate externalsecret rds-credentials -n petclinic-{env} force-sync=$(date +%s) --overwrite
+   kubectl rollout restart deployment customers-service vets-service visits-service -n petclinic-{env}
+   ```
+4. Delete the local plan file. A saved plan contains the new password in plaintext:
+   ```bash
+   rm terraform/environments/{env}/plan.out
+   ```
+
+**Verify:**
+- Run "Connect to the database from the cluster" with the password from the secret. The login succeeds.
+- The three services become Ready.
+
+**Rollback:**
+- If the apply failed partway, the instance and the secret can disagree. Re-run steps 1–2: the next apply writes the same new password to both.
+
+> Old passwords stay in earlier versions of the state file in the versioned S3 bucket.
+>
+> Deleted secrets: in prod, a destroyed secret stays "scheduled for deletion" for 30 days (`rds_secret_recovery_window_days`). Re-creating prod during that window fails on the secret name until you restore it (`aws secretsmanager restore-secret --secret-id petclinic/prod/rds-credentials`) or force-delete it. Dev uses 0 days, so dev can be destroyed and recreated freely.

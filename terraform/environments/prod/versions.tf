@@ -14,5 +14,10 @@ terraform {
       source  = "hashicorp/http"
       version = "~> 3.4"
     }
+    # Generates the RDS master password (rds module).
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 }

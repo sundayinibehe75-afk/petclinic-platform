@@ -759,7 +759,7 @@ Create the RDS module in `terraform/modules/rds/` for a MySQL instance.
 
 **Acceptance Criteria:**
 - [ ] Module in `terraform/modules/rds/`
-- [ ] RDS MySQL 8.0 instance (single shared `petclinic` database for all 3 domain services)
+- [ ] RDS MySQL 8.4 LTS instance (single shared `petclinic` database for all 3 domain services) — changed from 8.0 on 2026-11-25: 8.0 is in paid RDS Extended Support since 2026-08
 - [ ] DB subnet group using the VPC subnets
 - [ ] RDS security group: allow 3306 from EKS node SG only
 - [ ] Storage encryption enabled (KMS or default)
