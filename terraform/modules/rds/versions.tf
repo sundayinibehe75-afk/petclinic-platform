@@ -2,7 +2,9 @@
 # The providers themselves are configured by the calling environment.
 
 terraform {
-  required_version = ">= 1.6.0"
+  # >= 1.11: write-only arguments (password_wo, secret_string_wo) and
+  # ephemeral resources keep the master password out of state and plans.
+  required_version = ">= 1.11.0"
 
   required_providers {
     aws = {
@@ -11,10 +13,10 @@ terraform {
       # password_wo / secret_string_wo arguments (matches the lock file).
       version = "~> 5.100"
     }
-    # Generates the master password (PETPLAT-23).
+    # Ephemeral random_password (>= 3.7) generates the master password.
     random = {
       source  = "hashicorp/random"
-      version = "~> 3.6"
+      version = "~> 3.7"
     }
   }
 }

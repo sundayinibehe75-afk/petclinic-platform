@@ -2,7 +2,8 @@
 # Spec: docs/technical-spec.md#general-project-parameters
 
 terraform {
-  required_version = ">= 1.6.0"
+  # >= 1.11: write-only arguments + ephemeral resources (RDS password, PETPLAT-23).
+  required_version = ">= 1.11.0"
 
   required_providers {
     aws = {
@@ -14,10 +15,10 @@ terraform {
       source  = "hashicorp/http"
       version = "~> 3.4"
     }
-    # Generates the RDS master password (rds module).
+    # Ephemeral random_password (>= 3.7) for the RDS master password.
     random = {
       source  = "hashicorp/random"
-      version = "~> 3.6"
+      version = "~> 3.7"
     }
   }
 }

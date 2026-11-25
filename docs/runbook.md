@@ -216,25 +216,23 @@ The `vpc-cni` add-on runs with prefix delegation (`ENABLE_PREFIX_DELEGATION=true
 **Who:** Someone allowed to run `terraform apply` for the environment
 **Time:** 10 minutes, plus a pod restart
 
+The password is **write-only** (`ephemeral "random_password"` → `password_wo` / `secret_string_wo`). It is never stored in Terraform state or plan files. Secrets Manager is its only home. Terraform generates a fresh password in memory on every run, but only *writes* it when `password_version` changes.
+
 **Steps:**
-1. Plan the replacement of the generated password and save the plan:
-   ```bash
-   terraform -chdir=terraform/environments/{env} plan -replace=module.rds.random_password.master -out plan.out
+1. Bump the version in `terraform/environments/{env}/terraform.tfvars` (for example from 1 to 2):
+   ```hcl
+   rds_password_version = 2
    ```
-   Expect `random_password.master` to be replaced, and `aws_db_instance.main` (password) and `aws_secretsmanager_secret_version.rds` to be updated in place. Nothing should be destroyed.
-2. Apply the saved plan:
+2. Plan and apply with a saved plan:
    ```bash
+   terraform -chdir=terraform/environments/{env} plan -out plan.out
    terraform -chdir=terraform/environments/{env} apply plan.out
    ```
-   RDS applies a master password change right away, even when `apply_immediately = false`.
-3. Make the K8s Secret pick up the new value now, instead of waiting for the next 1h refresh, then restart the database services:
+   Expect two in-place updates: `aws_db_instance.main` (`password_wo_version`) and `aws_secretsmanager_secret_version.rds` (`secret_string_wo_version`). The password itself shows as `(write-only attribute)`. RDS applies master password changes right away, even when `apply_immediately = false`.
+3. Make the K8s Secret pick up the new value now, then restart the database services:
    ```bash
    kubectl annotate externalsecret rds-credentials -n petclinic-{env} force-sync=$(date +%s) --overwrite
    kubectl rollout restart deployment customers-service vets-service visits-service -n petclinic-{env}
-   ```
-4. Delete the local plan file. A saved plan contains the new password in plaintext:
-   ```bash
-   rm terraform/environments/{env}/plan.out
    ```
 
 **Verify:**
@@ -242,8 +240,6 @@ The `vpc-cni` add-on runs with prefix delegation (`ENABLE_PREFIX_DELEGATION=true
 - The three services become Ready.
 
 **Rollback:**
-- If the apply failed partway, the instance and the secret can disagree. Re-run steps 1–2: the next apply writes the same new password to both.
+- If the apply failed partway, the instance and the secret can disagree. Bump `rds_password_version` again and re-apply. Both are rewritten with one new password in the same apply.
 
-> Old passwords stay in earlier versions of the state file in the versioned S3 bucket.
->
 > Deleted secrets: in prod, a destroyed secret stays "scheduled for deletion" for 30 days (`rds_secret_recovery_window_days`). Re-creating prod during that window fails on the secret name until you restore it (`aws secretsmanager restore-secret --secret-id petclinic/prod/rds-credentials`) or force-delete it. Dev uses 0 days, so dev can be destroyed and recreated freely.

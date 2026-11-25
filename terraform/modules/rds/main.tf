@@ -23,10 +23,21 @@ locals {
 }
 
 # -----------------------------------------------------------------------------
-# Master password (PETPLAT-23)
+# Master password (PETPLAT-23) — write-only, never stored in state or plans.
+#
+# `ephemeral` resources exist only while Terraform runs: the password is
+# generated in memory, sent to RDS (password_wo) and Secrets Manager
+# (secret_string_wo), and then forgotten. Write-only arguments are not saved
+# in state, so neither state nor plan files contain it. Secrets Manager is the
+# only place it lives.
+#
+# A new password is generated on every run, but it is only *written* when
+# var.password_version changes (the *_wo_version arguments). Bump the version
+# to rotate. See docs/runbook.md "Rotate the RDS master password".
+# Requires Terraform >= 1.11 and random >= 3.7.
 # -----------------------------------------------------------------------------
 
-resource "random_password" "master" {
+ephemeral "random_password" "master" {
   length      = var.password_length
   special     = true
   min_special = 2
@@ -57,10 +68,11 @@ resource "aws_secretsmanager_secret" "rds" {
 
 resource "aws_secretsmanager_secret_version" "rds" {
   secret_id = aws_secretsmanager_secret.rds.id
-  secret_string = jsonencode({
+  secret_string_wo = jsonencode({
     username = var.master_username
-    password = random_password.master.result
+    password = ephemeral.random_password.master.result
   })
+  secret_string_wo_version = var.password_version
 }
 
 # -----------------------------------------------------------------------------
@@ -140,8 +152,11 @@ resource "aws_db_instance" "main" {
 
   db_name  = var.db_name
   username = var.master_username
-  password = random_password.master.result
-  port     = 3306
+  # Write-only: sent to RDS, never stored in state (same value as the secret,
+  # because both are written in the same apply when password_version changes).
+  password_wo         = ephemeral.random_password.master.result
+  password_wo_version = var.password_version
+  port                = 3306
 
   allocated_storage = var.allocated_storage
   # Autoscaling is on when the ceiling is above the initial size.

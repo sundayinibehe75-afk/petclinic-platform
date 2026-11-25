@@ -202,3 +202,9 @@ variable "rds_log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "rds_password_version" {
+  description = "Bump to rotate the prod RDS master password (write-only: the password is never stored in state)"
+  type        = number
+  default     = 1
+}

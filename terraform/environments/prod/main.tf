@@ -109,5 +109,6 @@ module "rds" {
   apply_immediately       = var.rds_apply_immediately
 
   secret_recovery_window_days = var.rds_secret_recovery_window_days
+  password_version            = var.rds_password_version
   log_retention_days          = var.rds_log_retention_days
 }

@@ -794,7 +794,7 @@ Store the RDS master credentials in AWS Secrets Manager via Terraform. Generate 
 - [ ] Secrets created using `aws_secretsmanager_secret` and `aws_secretsmanager_secret_version` resources
 - [ ] Secret name: `petclinic/{env}/rds-credentials` (single JSON secret with `username` and `password` keys)
 - [ ] RDS instance references the generated password
-- [ ] Secret values NOT in Terraform state as plaintext (use `sensitive = true`)
+- [ ] Secret values NOT in Terraform state as plaintext — implemented with an ephemeral `random_password` + write-only `password_wo` / `secret_string_wo` (2026-11-25). `sensitive = true` only hides values from CLI output; it does not keep them out of state
 - [ ] Output: secret ARNs (for External Secrets Operator later)
 - [ ] `terraform validate` passes
 

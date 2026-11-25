@@ -43,7 +43,7 @@
 | Project Name | `petclinic` |
 | Naming Convention | `petclinic-{env}-{resource}` (e.g., `petclinic-dev-vpc`, `petclinic-prod-eks`) |
 | Environments | `dev`, `prod` |
-| Terraform Version | `>= 1.6.0` |
+| Terraform Version | `>= 1.11.0` (write-only arguments + ephemeral resources keep the RDS password out of state; raised from 1.6.0 in E-5) |
 | AWS Provider Version | `~> 5.0` |
 | Spring Boot Version | `4.0.1` (parent POM: `org.springframework.boot:spring-boot-starter-parent`) |
 | Spring Cloud Version | `2025.1.0` (Oakwood) |
@@ -350,7 +350,7 @@ ECR Private: 500 MB free tier, then $0.10/GB/month. With 8 services at ~200 MB e
 > **Cost note:** db.t4g.micro (2 vCPU, 1 GiB) is AWS RDS free tier eligible (750 hrs/month for 12 months, 20 GB gp2 storage). Both dev and prod use identical sizing — this is a cost optimization for a learning project. In production, you would use db.r7g.large or higher with Multi-AZ, gp3 storage, 30-day backups, deletion protection, and a final snapshot. Students should understand these implications.
 | DB Identifier | `petclinic-dev-mysql` | `petclinic-prod-mysql` |
 | Master Username | `petclinic` | `petclinic` |
-| Master Password | Generated via `random_password` | Generated via `random_password` |
+| Master Password | Ephemeral `random_password`, write-only (`password_wo`), not in state | same |
 
 ### Parameter Group
 
@@ -423,7 +423,7 @@ AWS Secrets Manager is purpose-built for storing secrets (database credentials, 
 
 > **Note:** Secret names use forward-slash convention (`petclinic/{env}/...`). All secrets are encrypted with the default AWS KMS key (`aws/secretsmanager`).
 
-RDS credentials are created by the RDS module with `random_password` (16+ chars, special characters) and stored as a JSON object. The secrets module handles non-RDS secrets only.
+RDS credentials are created by the RDS module with an **ephemeral** `random_password` (16+ chars, special characters) and stored as a JSON object. The password is passed through **write-only** arguments (`password_wo` on `aws_db_instance`, `secret_string_wo` on `aws_secretsmanager_secret_version`), so it is **never stored in Terraform state or plan files**. Bump `password_version` to rotate it. The secrets module handles non-RDS secrets only, and should use the same write-only pattern (`secret_string_wo`) for values such as the OpenAI key.
 
 ### External Secrets Operator (ESO)
 
@@ -1215,6 +1215,7 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | `db_name` | string | Shared application database | `"petclinic"` |
 | `master_username` | string | Master username | `"petclinic"` |
 | `password_length` | number | Generated password length (16-41) | `24` |
+| `password_version` | number | Bump to rotate the write-only password | `1` |
 | `storage_type` | string | Storage type | `"gp2"` |
 | `ca_cert_identifier` | string | Pinned server CA | `"rds-ca-rsa2048-g1"` |
 | `log_retention_days` | number | Error log retention (7 dev, 30 prod) | `7` |
