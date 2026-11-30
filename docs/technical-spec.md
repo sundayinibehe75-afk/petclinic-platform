@@ -284,7 +284,7 @@ docker push {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{servic
 | Context | Tag Format | Example |
 |---------|------------|---------|
 | CI/CD builds | Short commit SHA (7 chars) | `a1b2c3d` |
-| Initial manual push | Semantic version | `v1.0.0` |
+| Initial manual push (`scripts/build-push-images.sh`, PETPLAT-85) | App repo short commit SHA (7 chars) | `37ca5c6` |
 | Never used | `latest` | — |
 
 ### Lifecycle Policies
@@ -1073,9 +1073,16 @@ No NAT Gateway cost ($0 saved vs ~$35-65/mo with NAT).
 ### Build Command
 
 ```bash
-# Build all 8 Docker images for ARM64 (required for t4g Graviton nodes)
-./mvnw clean install -P buildDocker -Dcontainer.platform="linux/arm64"
+# Initial/manual build (PETPLAT-85), from the platform repo root:
+# Maven builds the 8 JARs, then docker buildx builds linux/arm64 images and pushes them to ECR.
+./scripts/build-push-images.sh --env dev
+
+# Equivalent per service (context = the module's target/ folder):
+./mvnw clean package -DskipTests
+docker buildx build --platform linux/arm64 -f docker/Dockerfile   --build-arg ARTIFACT_NAME=spring-petclinic-{service}-{version} --build-arg EXPOSED_PORT={port}   --provenance=false --sbom=false   -t {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{service}:{sha7} --push   spring-petclinic-{service}/target
 ```
+
+> The Maven `buildDocker` profile (`./mvnw clean install -P buildDocker -Dcontainer.platform="linux/arm64"`) also works but tags images `springcommunity/...` and needs a re-tag. The manual script does not use it. The application repo is never modified: the script builds in a temporary clone.
 
 > **Important:** EKS nodes are ARM64 (Graviton). All Docker images MUST be built for `linux/arm64`. The base image `eclipse-temurin:17` supports multi-arch. Local builds on Apple Silicon (M1/M2/M3) produce ARM images natively. CI/CD builds on x86 GitHub Actions runners require `docker buildx` with QEMU emulation (see [CI/CD Pipeline](#cicd-pipeline)).
 

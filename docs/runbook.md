@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-11-25
+**Last Updated:** 2026-11-30
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -13,6 +13,7 @@
 - [EKS: Check pod capacity (prefix delegation)](#procedure-check-pod-capacity-prefix-delegation) (PETPLAT-84)
 - [RDS: Connect to the database from the cluster](#procedure-connect-to-the-database-from-the-cluster) (PETPLAT-24, PETPLAT-26)
 - [RDS: Rotate the RDS master password](#procedure-rotate-the-rds-master-password) (PETPLAT-23)
+- [ECR: Build and push the initial images](#procedure-build-and-push-the-initial-images) (PETPLAT-85)
 
 ---
 
@@ -243,3 +244,58 @@ The password is **write-only** (`ephemeral "random_password"` → `password_wo` 
 - If the apply failed partway, the instance and the secret can disagree. Bump `rds_password_version` again and re-apply. Both are rewritten with one new password in the same apply.
 
 > Deleted secrets: in prod, a destroyed secret stays "scheduled for deletion" for 30 days (`rds_secret_recovery_window_days`). Re-creating prod during that window fails on the secret name until you restore it (`aws secretsmanager restore-secret --secret-id petclinic/prod/rds-credentials`) or force-delete it. Dev uses 0 days, so dev can be destroyed and recreated freely.
+
+---
+
+## ECR
+
+Images are built from the application repo (`../spring-petclinic-microservices`, read-only) and pushed to `{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{service}:{tag}`. The tag is the app repo's 7-character commit SHA, never `latest`. EKS nodes are Graviton (t4g), so every image must be `linux/arm64`. After the first push, CI builds and pushes new images (E-10).
+
+### Procedure: Build and push the initial images
+
+**When:** First deployment of an environment (no images in ECR yet), or to rebuild by hand when CI is unavailable
+**Who:** An IAM principal with ECR push rights on `petclinic-{env}/*`; Docker Desktop (or dockerd + buildx), JDK 17+, AWS CLI v2
+**Time:** 10-20 minutes (first Maven run downloads dependencies)
+
+`scripts/build-push-images.sh` clones the app repo at its current `HEAD` into a temporary folder, builds the 8 JARs with Maven (`clean package`, no `buildDocker` profile), then runs `docker buildx build --platform linux/arm64 --provenance=false --sbom=false --push` for each service (attestations off, so ECR gets one plain arm64 manifest instead of an index with extra untagged entries) with the shared `docker/Dockerfile`. It checks every pushed image in ECR (tag present, architecture `arm64`) and deletes the temporary folder. Uncommitted changes in the app repo are not built. On exit it runs `docker logout` for the registry, which also ends any other ECR login on this machine.
+
+**Steps:**
+1. One time per machine, on x86 only: check that buildx can build ARM64.
+   ```bash
+   docker buildx inspect --bootstrap | grep -i platforms
+   ```
+   If `linux/arm64` is missing, register QEMU emulation (privileged container, changes only the Docker VM; repeat after a Docker Desktop reset):
+   ```bash
+   docker run --privileged --rm tonistiigi/binfmt --install arm64
+   ```
+2. Make sure the app repo HEAD is the commit you want to ship (the script builds HEAD and warns about uncommitted changes):
+   ```bash
+   git -C ../spring-petclinic-microservices log -1 --format='%h %s'
+   ```
+3. Build and push all 8 services (`dev` shown; `--env prod` for prod):
+   ```bash
+   ./scripts/build-push-images.sh --env dev
+   ```
+   Options: `--services api-gateway,vets-service` (subset), `--run-tests` (run unit tests), `--force` (dev only: overwrite a tag that already exists). Re-running skips services whose tag is already in ECR.
+
+**Verify:**
+- Set the tag printed by the script (example value shown), then check all 8 repositories have it:
+  ```bash
+  TAG=37ca5c6
+  for s in config-server discovery-server api-gateway customers-service visits-service vets-service genai-service admin-server; do aws ecr describe-images --region eu-central-1 --repository-name petclinic-dev/$s --image-ids imageTag=$TAG --query 'imageDetails[0].[repositoryName,imageTags[0],imagePushedAt]' --output text; done
+  ```
+- Each image is ARM64 (log in first with `./scripts/ecr-login.sh`):
+  ```bash
+  ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+  for s in config-server discovery-server api-gateway customers-service visits-service vets-service genai-service admin-server; do printf '%-18s ' $s; docker buildx imagetools inspect $ACCOUNT_ID.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/$s:$TAG --format '{{.Image.OS}}/{{.Image.Architecture}}'; done
+  ```
+  Every line ends in `linux/arm64`.
+- Scan-on-push results (the scan is asynchronous: wait until the status is `COMPLETE`):
+  ```bash
+  aws ecr describe-images --region eu-central-1 --repository-name petclinic-dev/api-gateway --image-ids imageTag=$TAG --query 'imageDetails[0].imageScanStatus.status' --output text
+  aws ecr describe-image-scan-findings --region eu-central-1 --repository-name petclinic-dev/api-gateway --image-id imageTag=$TAG --query 'imageScanFindings.findingSeverityCounts'
+  ```
+
+**Rollback:**
+- Dev (MUTABLE): delete a bad image with `aws ecr batch-delete-image --region eu-central-1 --repository-name petclinic-dev/{service} --image-ids imageTag={tag}`, or fix the code, commit, and re-run (new SHA = new tag).
+- Prod (IMMUTABLE): tags cannot be overwritten. Push a new commit (new tag) and point Helm values at it.
