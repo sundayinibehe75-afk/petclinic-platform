@@ -37,6 +37,16 @@ resource "aws_vpc" "main" {
   })
 }
 
+# Lock down the VPC's default security group: no ingress, no egress (deny all).
+# Required by .claude/rules/terraform.md ("Security groups: deny-all default").
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.main.id
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-default-sg-deny-all"
+  })
+}
+
 # -----------------------------------------------------------------------------
 # Public subnets (one per AZ) — used by EKS nodes, RDS and the ALB
 # -----------------------------------------------------------------------------
