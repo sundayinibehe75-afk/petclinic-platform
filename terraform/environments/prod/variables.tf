@@ -53,18 +53,6 @@ variable "cluster_version" {
   default     = "1.37"
 }
 
-variable "eks_auto_detect_my_ip" {
-  description = "Add the public IP of the machine running Terraform (as /32) to the EKS API allowlist, detected at plan time"
-  type        = bool
-  default     = true
-}
-
-variable "eks_extra_public_access_cidrs" {
-  description = "Extra CIDRs allowed to reach the public EKS API endpoint, in addition to the auto-detected IP (e.g. office or VPN)"
-  type        = list(string)
-  default     = []
-}
-
 variable "eks_cluster_admin_principal_arns" {
   description = "IAM user/role ARNs given cluster-admin through EKS access entries. Set in terraform.tfvars"
   type        = list(string)
@@ -100,12 +88,6 @@ variable "eks_node_disk_size" {
   default     = 20
 }
 
-variable "eks_cluster_log_retention_days" {
-  description = "Retention (days) for the prod EKS control plane logs (api, audit, authenticator)"
-  type        = number
-  default     = 30
-}
-
 # --- ECR (PETPLAT-19) ---------------------------------------------------------------
 # Spec: docs/technical-spec.md#ecr-container-registry
 
@@ -128,28 +110,18 @@ variable "ecr_image_tag_mutability" {
   description = "ECR tag mutability for prod (IMMUTABLE — deployed tags can never be overwritten)"
   type        = string
   default     = "IMMUTABLE"
-
-  validation {
-    condition     = var.ecr_image_tag_mutability == "IMMUTABLE"
-    error_message = "Prod ECR tags must be IMMUTABLE (a deployed tag must never be re-pointed)."
-  }
 }
 
 variable "ecr_keep_tagged_images" {
-  description = "Lifecycle policy: tagged images kept per prod repository (prod syncs manually, so the running image and rollback targets must survive more CI pushes)"
+  description = "Lifecycle policy: tagged images kept per prod repository (AC: keep last 10)"
   type        = number
-  default     = 30
+  default     = 10
 }
 
 variable "ecr_force_delete" {
   description = "Allow destroying prod ECR repositories that still contain images"
   type        = bool
   default     = false
-
-  validation {
-    condition     = var.ecr_force_delete == false
-    error_message = "Prod ECR repositories must not be force-deleted (they hold release images)."
-  }
 }
 
 # --- RDS (PETPLAT-27) ---------------------------------------------------------
@@ -195,16 +167,4 @@ variable "rds_secret_recovery_window_days" {
   description = "Recovery window for the prod RDS credentials secret (a deleted secret stays recoverable for 30 days)"
   type        = number
   default     = 30
-}
-
-variable "rds_log_retention_days" {
-  description = "Retention (days) for the prod RDS error log in CloudWatch"
-  type        = number
-  default     = 30
-}
-
-variable "rds_password_version" {
-  description = "Bump to rotate the prod RDS master password (write-only: the password is never stored in state)"
-  type        = number
-  default     = 1
 }

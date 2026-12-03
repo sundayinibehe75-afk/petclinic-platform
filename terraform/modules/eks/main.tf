@@ -9,13 +9,6 @@
 
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
-data "aws_caller_identity" "current" {}
-
-# Resolves an assumed-role session ARN to its IAM role ARN (with path), so the
-# lockout check below works for both IAM users and roles.
-data "aws_iam_session_context" "current" {
-  arn = data.aws_caller_identity.current.arn
-}
 
 locals {
   name_prefix  = "${var.project}-${var.environment}"
@@ -63,23 +56,6 @@ resource "aws_iam_role_policy_attachment" "cluster_policy" {
 }
 
 # -----------------------------------------------------------------------------
-# Control plane logs — log group is created first so Terraform owns its
-# retention (otherwise EKS creates it with "never expire").
-# -----------------------------------------------------------------------------
-
-resource "aws_cloudwatch_log_group" "cluster" {
-  # AWS-managed encryption at rest is used; a customer KMS key costs $1/month.
-  #checkov:skip=CKV_AWS_158:CloudWatch Logs encrypts at rest by default; CMK not used (cost)
-  #checkov:skip=CKV_AWS_338:Short retention is intentional for a learning project (cost)
-  name              = "/aws/eks/${local.cluster_name}/cluster"
-  retention_in_days = var.cluster_log_retention_days
-
-  tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-eks-logs"
-  })
-}
-
-# -----------------------------------------------------------------------------
 # EKS cluster
 # -----------------------------------------------------------------------------
 
@@ -87,7 +63,7 @@ resource "aws_eks_cluster" "main" {
   # Since 2025 EKS envelope-encrypts all Kubernetes API data (incl. Secrets)
   # with an AWS-owned key by default; a customer KMS key isn't needed here.
   #checkov:skip=CKV_AWS_58:Default EKS envelope encryption (AWS-owned key) is used; CMK not used (cost)
-  #checkov:skip=CKV_AWS_39:Public endpoint is required (no VPN/bastion) but restricted by public_access_cidrs
+  #checkov:skip=CKV_AWS_39:Public API endpoint per spec (no VPN/bastion)
   name     = local.cluster_name
   version  = var.cluster_version
   role_arn = aws_iam_role.cluster.arn
@@ -98,11 +74,10 @@ resource "aws_eks_cluster" "main" {
     subnet_ids         = var.subnet_ids
     security_group_ids = [var.cluster_sg_id]
 
-    # Public endpoint for kubectl from allowed CIDRs only; nodes inside the
-    # VPC reach the API through the private endpoint.
+    # Public endpoint for kubectl (spec); nodes inside the VPC reach the API
+    # through the private endpoint.
     endpoint_public_access  = true
     endpoint_private_access = true
-    public_access_cidrs     = var.endpoint_public_access_cidrs
   }
 
   access_config {
@@ -122,19 +97,7 @@ resource "aws_eks_cluster" "main" {
     Name = local.cluster_name
   })
 
-  lifecycle {
-    # The creator gets no implicit admin, so refuse to build a cluster that the
-    # identity running Terraform could not access afterwards.
-    precondition {
-      condition     = contains(var.cluster_admin_principal_arns, data.aws_iam_session_context.current.issuer_arn)
-      error_message = "The identity running Terraform (${data.aws_iam_session_context.current.issuer_arn}) must be listed in cluster_admin_principal_arns, otherwise nobody may be able to use the cluster."
-    }
-  }
-
-  depends_on = [
-    aws_iam_role_policy_attachment.cluster_policy,
-    aws_cloudwatch_log_group.cluster,
-  ]
+  depends_on = [aws_iam_role_policy_attachment.cluster_policy]
 }
 
 # -----------------------------------------------------------------------------
@@ -316,16 +279,8 @@ resource "aws_eks_node_group" "main" {
     Name = "${local.name_prefix}-nodes"
   })
 
-  lifecycle {
-    precondition {
-      condition     = var.node_min_size <= var.node_desired_size && var.node_desired_size <= var.node_max_size
-      error_message = "Node sizes must satisfy node_min_size <= node_desired_size <= node_max_size."
-    }
-  }
-
-  # Nodes need their IAM policies before joining, and the CNI add-on (with
-  # prefix delegation) so EKS computes maxPods from it and pods get IPs as
-  # soon as nodes are Ready.
+  # Nodes need their IAM policies before joining, and the CNI add-on so pods
+  # get IPs as soon as nodes are Ready.
   depends_on = [
     aws_iam_role_policy_attachment.node,
     aws_eks_addon.vpc_cni,
@@ -348,18 +303,8 @@ resource "aws_eks_addon" "vpc_cni" {
 
   # enableNetworkPolicy: enforce Kubernetes NetworkPolicy (spec: Security
   # Controls > Network Policies).
-  # Prefix delegation: each ENI slot gets a /28 prefix (16 pod IPs) instead of
-  # a single IP. The managed node group reads this setting when nodes are
-  # created and sets kubelet maxPods itself (t4g.small: 11 -> 110, the EKS cap
-  # for < 30 vCPUs); a maxPods we set would be overridden. That is why this
-  # add-on is created before the node group. Node memory (2 GiB) is now the
-  # real limit, not IP addresses.
   configuration_values = jsonencode({
     enableNetworkPolicy = "true"
-    env = {
-      ENABLE_PREFIX_DELEGATION = tostring(var.enable_prefix_delegation)
-      WARM_PREFIX_TARGET       = "1" # keep one spare /28 per node, not more
-    }
   })
 
   tags = local.common_tags
@@ -373,15 +318,6 @@ resource "aws_eks_addon" "kube_proxy" {
   resolve_conflicts_on_update = "OVERWRITE"
 
   tags = local.common_tags
-
-  lifecycle {
-    # kube-proxy's version tracks the Kubernetes minor version, so this catches
-    # a cluster_version bump without matching add-on versions.
-    precondition {
-      condition     = startswith(var.addon_versions.kube_proxy, "v${var.cluster_version}.")
-      error_message = "addon_versions are for another Kubernetes version (kube-proxy ${var.addon_versions.kube_proxy} vs cluster ${var.cluster_version}). See docs/runbook.md 'Upgrade managed add-on versions'."
-    }
-  }
 }
 
 # These run as Deployments, so they need nodes to become ACTIVE.

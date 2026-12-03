@@ -37,16 +37,6 @@ resource "aws_vpc" "main" {
   })
 }
 
-# Lock down the VPC's default security group: no ingress, no egress.
-# Anything that forgets to set a security group gets no network access.
-resource "aws_default_security_group" "default" {
-  vpc_id = aws_vpc.main.id
-
-  tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-default-sg-deny-all"
-  })
-}
-
 # -----------------------------------------------------------------------------
 # Public subnets (one per AZ) — used by EKS nodes, RDS and the ALB
 # -----------------------------------------------------------------------------
@@ -54,11 +44,9 @@ resource "aws_default_security_group" "default" {
 resource "aws_subnet" "public" {
   count = length(var.public_subnet_cidrs)
 
-  vpc_id     = aws_vpc.main.id
-  cidr_block = var.public_subnet_cidrs[count.index]
-  # element() (not [count.index]) so a CIDR/AZ count mismatch never fails with
-  # "index out of range" — the precondition below reports it clearly instead.
-  availability_zone = element(var.availability_zones, count.index)
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = var.public_subnet_cidrs[count.index]
+  availability_zone = var.availability_zones[count.index]
 
   # Intentional (ADR-0001): nodes need public IPs to reach ECR, S3 and
   # Secrets Manager through the IGW, since there is no NAT Gateway.
@@ -66,18 +54,10 @@ resource "aws_subnet" "public" {
   map_public_ip_on_launch = true
 
   tags = merge(local.common_tags, {
-    Name                                          = "${local.name_prefix}-public-${element(var.availability_zones, count.index)}"
+    Name                                          = "${local.name_prefix}-public-${var.availability_zones[count.index]}"
     "kubernetes.io/cluster/${local.cluster_name}" = "shared"
     "kubernetes.io/role/elb"                      = "1"
   })
-
-  lifecycle {
-    # Works on Terraform >= 1.6 (cross-variable validation needs 1.9).
-    precondition {
-      condition     = length(var.public_subnet_cidrs) == length(var.availability_zones)
-      error_message = "public_subnet_cidrs and availability_zones must have the same number of entries (one subnet per AZ)."
-    }
-  }
 }
 
 # -----------------------------------------------------------------------------

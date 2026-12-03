@@ -50,28 +50,10 @@ variable "node_sg_id" {
   type        = string
 }
 
-variable "endpoint_public_access_cidrs" {
-  description = "CIDRs allowed to reach the public Kubernetes API endpoint (e.g. your IP as x.x.x.x/32). Nodes use the private endpoint."
-  type        = list(string)
-
-  validation {
-    condition = length(var.endpoint_public_access_cidrs) > 0 && alltrue([
-      for c in var.endpoint_public_access_cidrs : can(cidrnetmask(c)) && try(tonumber(split("/", c)[1]) >= 8, false)
-    ])
-    error_message = "endpoint_public_access_cidrs must contain at least one valid IPv4 CIDR with prefix /8 or longer (0.0.0.0/0 is not allowed)."
-  }
-}
-
 variable "cluster_log_types" {
   description = "Control plane log types sent to CloudWatch Logs"
   type        = list(string)
   default     = ["api", "audit", "authenticator"]
-}
-
-variable "cluster_log_retention_days" {
-  description = "Retention (days) for the control plane CloudWatch log group"
-  type        = number
-  default     = 7
 }
 
 # --- Access (PETPLAT-14) ---------------------------------------------------------
@@ -163,12 +145,6 @@ variable "node_taints" {
 
 # --- Add-ons (PETPLAT-84) --------------------------------------------------------
 
-variable "enable_prefix_delegation" {
-  description = "VPC CNI prefix delegation: each ENI slot gets a /28 (16 IPs) instead of 1 IP, raising t4g.small from 11 to 110 max pods. Applies to nodes created after the change"
-  type        = bool
-  default     = true
-}
-
 variable "addon_versions" {
   description = "Pinned EKS add-on versions (must match cluster_version). List: aws eks describe-addon-versions --kubernetes-version <v> --addon-name <name>"
   type = object({
@@ -177,7 +153,7 @@ variable "addon_versions" {
     coredns            = string
     aws_ebs_csi_driver = string
   })
-  # Must be bumped together with cluster_version (a precondition checks kube-proxy).
+  # Must be bumped together with cluster_version.
   # Default versions for Kubernetes 1.37 in eu-central-1 (checked 2026-11-25).
   default = {
     vpc_cni            = "v1.22.4-eksbuild.14"

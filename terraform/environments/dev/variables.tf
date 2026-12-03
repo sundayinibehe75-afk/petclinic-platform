@@ -53,18 +53,6 @@ variable "cluster_version" {
   default     = "1.37"
 }
 
-variable "eks_auto_detect_my_ip" {
-  description = "Add the public IP of the machine running Terraform (as /32) to the EKS API allowlist, detected at plan time"
-  type        = bool
-  default     = true
-}
-
-variable "eks_extra_public_access_cidrs" {
-  description = "Extra CIDRs allowed to reach the public EKS API endpoint, in addition to the auto-detected IP (e.g. office or VPN)"
-  type        = list(string)
-  default     = []
-}
-
 variable "eks_cluster_admin_principal_arns" {
   description = "IAM user/role ARNs given cluster-admin through EKS access entries. Set in terraform.tfvars"
   type        = list(string)
@@ -98,12 +86,6 @@ variable "eks_node_disk_size" {
   description = "Root volume size (GiB) per dev worker node"
   type        = number
   default     = 20
-}
-
-variable "eks_cluster_log_retention_days" {
-  description = "Retention (days) for the dev EKS control plane logs (api, audit, authenticator)"
-  type        = number
-  default     = 7
 }
 
 # --- ECR (PETPLAT-20) ---------------------------------------------------------------
@@ -185,16 +167,4 @@ variable "rds_secret_recovery_window_days" {
   description = "Recovery window for the dev RDS credentials secret (0 = delete at once, so a destroyed dev can be recreated with the same secret name)"
   type        = number
   default     = 0
-}
-
-variable "rds_log_retention_days" {
-  description = "Retention (days) for the dev RDS error log in CloudWatch"
-  type        = number
-  default     = 7
-}
-
-variable "rds_password_version" {
-  description = "Bump to rotate the dev RDS master password (write-only: the password is never stored in state)"
-  type        = number
-  default     = 1
 }

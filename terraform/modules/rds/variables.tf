@@ -113,17 +113,6 @@ variable "password_length" {
   }
 }
 
-variable "password_version" {
-  description = "Bump (1 -> 2 -> ...) to rotate the master password: a new write-only password is sent to RDS and Secrets Manager in the same apply"
-  type        = number
-  default     = 1
-
-  validation {
-    condition     = var.password_version >= 1 && floor(var.password_version) == var.password_version
-    error_message = "password_version must be a whole number >= 1."
-  }
-}
-
 variable "secret_recovery_window_days" {
   description = "Days Secrets Manager keeps a deleted secret recoverable. 0 = delete immediately (dev: lets a destroyed env be recreated with the same secret name)"
   type        = number
@@ -164,18 +153,6 @@ variable "apply_immediately" {
   description = "Apply modifications now instead of in the next maintenance window"
   type        = bool
   default     = false
-}
-
-variable "ca_cert_identifier" {
-  description = "RDS server certificate CA, pinned so clients can verify a known CA bundle (sslMode=VERIFY_IDENTITY) and it doesn't change unexpectedly"
-  type        = string
-  default     = "rds-ca-rsa2048-g1"
-}
-
-variable "log_retention_days" {
-  description = "Retention (days) for the exported MySQL error log in CloudWatch"
-  type        = number
-  default     = 7
 }
 
 variable "tags" {

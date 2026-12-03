@@ -11,12 +11,8 @@ vpc_cidr            = "10.0.0.0/16"
 public_subnet_cidrs = ["10.0.1.0/24", "10.0.2.0/24"]
 availability_zones  = ["eu-central-1a", "eu-central-1b"]
 
-# EKS — your public IP is added automatically at plan time (eks_auto_detect_my_ip).
-# List any other CIDRs that need kubectl access (optional, e.g. office/VPN).
-eks_extra_public_access_cidrs = []
-
-# REPLACE these placeholders: the identity running Terraform must be in the
-# admin list (a precondition checks it).
+# EKS — REPLACE these placeholders: the IAM users/roles that get cluster-admin.
+# Include the identity running Terraform, or you can't use the cluster.
 eks_cluster_admin_principal_arns = [
   "arn:aws:iam::111122223333:user/your-cli-user",
   "arn:aws:iam::111122223333:role/managed/AccountFullAccessRole",

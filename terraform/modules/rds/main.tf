@@ -23,21 +23,11 @@ locals {
 }
 
 # -----------------------------------------------------------------------------
-# Master password (PETPLAT-23) — write-only, never stored in state or plans.
-#
-# `ephemeral` resources exist only while Terraform runs: the password is
-# generated in memory, sent to RDS (password_wo) and Secrets Manager
-# (secret_string_wo), and then forgotten. Write-only arguments are not saved
-# in state, so neither state nor plan files contain it. Secrets Manager is the
-# only place it lives.
-#
-# A new password is generated on every run, but it is only *written* when
-# var.password_version changes (the *_wo_version arguments). Bump the version
-# to rotate. See docs/runbook.md "Rotate the RDS master password".
-# Requires Terraform >= 1.11 and random >= 3.7.
+# Master password (PETPLAT-23). random_password.result is marked sensitive
+# (sensitive = true) by the provider, so it is never shown in plan/apply output.
 # -----------------------------------------------------------------------------
 
-ephemeral "random_password" "master" {
+resource "random_password" "master" {
   length      = var.password_length
   special     = true
   min_special = 2
@@ -68,11 +58,10 @@ resource "aws_secretsmanager_secret" "rds" {
 
 resource "aws_secretsmanager_secret_version" "rds" {
   secret_id = aws_secretsmanager_secret.rds.id
-  secret_string_wo = jsonencode({
+  secret_string = jsonencode({
     username = var.master_username
-    password = ephemeral.random_password.master.result
+    password = random_password.master.result
   })
-  secret_string_wo_version = var.password_version
 }
 
 # -----------------------------------------------------------------------------
@@ -92,7 +81,7 @@ resource "aws_db_subnet_group" "main" {
 resource "aws_db_parameter_group" "main" {
   name_prefix = "${local.name_prefix}-mysql-"
   family      = var.parameter_group_family
-  description = "${local.db_identifier}: utf8mb4, TLS required"
+  description = "${local.db_identifier}: utf8mb4"
 
   parameter {
     name  = "character_set_server"
@@ -104,13 +93,6 @@ resource "aws_db_parameter_group" "main" {
     value = "utf8mb4_unicode_ci"
   }
 
-  # Reject unencrypted client connections (MySQL Connector/J negotiates TLS
-  # by default, so the services work unchanged).
-  parameter {
-    name  = "require_secure_transport"
-    value = "1"
-  }
-
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-mysql-params"
   })
@@ -118,18 +100,6 @@ resource "aws_db_parameter_group" "main" {
   lifecycle {
     create_before_destroy = true
   }
-}
-
-# Error log export: created first so Terraform owns the retention.
-resource "aws_cloudwatch_log_group" "error" {
-  #checkov:skip=CKV_AWS_158:CloudWatch Logs encrypts at rest by default; CMK not used (cost)
-  #checkov:skip=CKV_AWS_338:Short retention is intentional for a learning project (cost)
-  name              = "/aws/rds/instance/${local.db_identifier}/error"
-  retention_in_days = var.log_retention_days
-
-  tags = merge(local.common_tags, {
-    Name = "${local.db_identifier}-error-logs"
-  })
 }
 
 # -----------------------------------------------------------------------------
@@ -152,11 +122,8 @@ resource "aws_db_instance" "main" {
 
   db_name  = var.db_name
   username = var.master_username
-  # Write-only: sent to RDS, never stored in state (same value as the secret,
-  # because both are written in the same apply when password_version changes).
-  password_wo         = ephemeral.random_password.master.result
-  password_wo_version = var.password_version
-  port                = 3306
+  password = random_password.master.result
+  port     = 3306
 
   allocated_storage = var.allocated_storage
   # Autoscaling is on when the ceiling is above the initial size.
@@ -167,7 +134,6 @@ resource "aws_db_instance" "main" {
   db_subnet_group_name   = aws_db_subnet_group.main.name
   vpc_security_group_ids = [var.security_group_id]
   publicly_accessible    = false
-  ca_cert_identifier     = var.ca_cert_identifier
   multi_az               = var.multi_az
   parameter_group_name   = aws_db_parameter_group.main.name
 
@@ -180,24 +146,10 @@ resource "aws_db_instance" "main" {
   final_snapshot_identifier = var.skip_final_snapshot ? null : "${local.db_identifier}-final"
   deletion_protection       = var.deletion_protection
 
-  auto_minor_version_upgrade      = true
-  apply_immediately               = var.apply_immediately
-  enabled_cloudwatch_logs_exports = ["error"]
+  auto_minor_version_upgrade = true
+  apply_immediately          = var.apply_immediately
 
   tags = merge(local.common_tags, {
     Name = local.db_identifier
   })
-
-  lifecycle {
-    precondition {
-      condition     = var.max_allocated_storage >= var.allocated_storage
-      error_message = "max_allocated_storage must be >= allocated_storage."
-    }
-    precondition {
-      condition     = startswith(var.parameter_group_family, "mysql${join(".", slice(split(".", var.engine_version), 0, 2))}")
-      error_message = "parameter_group_family (${var.parameter_group_family}) must match engine_version ${var.engine_version}."
-    }
-  }
-
-  depends_on = [aws_cloudwatch_log_group.error]
 }

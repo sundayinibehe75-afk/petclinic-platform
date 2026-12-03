@@ -76,15 +76,6 @@ resource "aws_ecr_repository" "service" {
     Name    = "${local.namespace}/${each.value}"
     Service = each.value
   })
-
-  lifecycle {
-    # Prod tags must never be overwritten or lost with a destroy, whatever the
-    # caller passes (the checkov skips above are not a licence for prod).
-    precondition {
-      condition     = var.environment != "prod" || (var.image_tag_mutability == "IMMUTABLE" && !var.force_delete)
-      error_message = "Prod ECR repositories must be IMMUTABLE with force_delete = false."
-    }
-  }
 }
 
 resource "aws_ecr_lifecycle_policy" "service" {

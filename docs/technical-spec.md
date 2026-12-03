@@ -43,7 +43,7 @@
 | Project Name | `petclinic` |
 | Naming Convention | `petclinic-{env}-{resource}` (e.g., `petclinic-dev-vpc`, `petclinic-prod-eks`) |
 | Environments | `dev`, `prod` |
-| Terraform Version | `>= 1.11.0` (write-only arguments + ephemeral resources keep the RDS password out of state; raised from 1.6.0 in E-5) |
+| Terraform Version | `>= 1.6.0` |
 | AWS Provider Version | `~> 5.0` |
 | Spring Boot Version | `4.0.1` (parent POM: `org.springframework.boot:spring-boot-starter-parent`) |
 | Spring Cloud Version | `2025.1.0` (Oakwood) |
@@ -158,7 +158,6 @@ Four security groups per environment. Security groups are the **primary access c
 | Inter-node communication | Ingress | All | All | Self (EKS Node SG) |
 | Kubelet API from cluster | Ingress | TCP | 10250 | EKS Cluster SG |
 | NodePort services | Ingress | TCP | 30000-32767 | ALB SG |
-| ALB health checks / IP-mode targets (api-gateway) | Ingress | TCP | 8080 | ALB SG |
 | All outbound | Egress | All | All | `0.0.0.0/0` |
 
 ### RDS Security Group
@@ -188,8 +187,8 @@ Four security groups per environment. Security groups are the **primary access c
 | Parameter | Dev | Prod |
 |-----------|-----|------|
 | Cluster Name | `petclinic-dev` | `petclinic-prod` |
-| Kubernetes Version | `1.37` (standard support until 2027-12; `upgrade_policy = STANDARD`) | `1.37` (same) |
-| API Server Endpoint | Public (allowlist: operator IP auto-detected at plan time + `eks_extra_public_access_cidrs`) + private (used by nodes) | Same |
+| Kubernetes Version | `1.29` | `1.29` |
+| API Server Endpoint | Public | Public |
 | Authentication Mode | `API_AND_CONFIG_MAP` | `API_AND_CONFIG_MAP` |
 | Cluster Logging | `api`, `audit`, `authenticator` | `api`, `audit`, `authenticator` |
 | Subnets | Public (AZ a + b) | Public (AZ a + b) |
@@ -216,7 +215,7 @@ Created from EKS cluster identity issuer URL. Required for IRSA (IAM Roles for S
 | Max Size | 4 | 4 |
 | Desired Size | 2 | 2 |
 | Disk Size | 20 GB | 20 GB |
-| AMI Type | `AL2023_ARM_64_STANDARD` (no AL2 AMIs for K8s >= 1.33) | `AL2023_ARM_64_STANDARD` |
+| AMI Type | `AL2_ARM_64` | `AL2_ARM_64` |
 
 > **Cost note:** t4g.small instances (2 vCPU, 2 GiB) are eligible for the AWS Graviton free trial (750 hrs/month until Dec 2026). Both dev and prod use identical sizing — this is a cost optimization for a learning project. In production, you would use larger instances (e.g., m7g.xlarge). Students should understand this trade-off.
 
@@ -234,7 +233,7 @@ Created from EKS cluster identity issuer URL. Required for IRSA (IAM Roles for S
 |--------|---------|---------------|
 | `coredns` | Cluster DNS | No |
 | `kube-proxy` | Network proxy | No |
-| `vpc-cni` | Pod networking; prefix delegation (t4g.small max pods 11 → 110) + NetworkPolicy enforcement | No |
+| `vpc-cni` | Pod networking | No |
 | `aws-ebs-csi-driver` | EBS PersistentVolumes (Prometheus, Grafana) | Yes (`AmazonEBSCSIDriverPolicy`) |
 
 Add-on versions pinned (not `latest`). Resolve conflicts strategy: `OVERWRITE` for initial setup.
@@ -253,8 +252,6 @@ Add-on versions pinned (not `latest`). Resolve conflicts strategy: `OVERWRITE` f
 | Tag Mutability | `MUTABLE` | `IMMUTABLE` |
 | Image Scanning | Scan-on-push enabled | Scan-on-push enabled |
 | Encryption | AES256 (default) | AES256 (default) |
-| Lifecycle: tagged images kept | 10 (`ecr_keep_tagged_images`) | 30 (rollback window: prod syncs manually) |
-| Lifecycle: untagged expiry | 7 days | 7 days |
 
 ### Repositories (8 per environment)
 
@@ -284,33 +281,19 @@ docker push {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{servic
 | Context | Tag Format | Example |
 |---------|------------|---------|
 | CI/CD builds | Short commit SHA (7 chars) | `a1b2c3d` |
-| Initial manual push (`scripts/build-push-images.sh`, PETPLAT-85) | App repo short commit SHA (7 chars) | `37ca5c6` |
+| Initial manual push | Semantic version | `v1.0.0` |
 | Never used | `latest` | — |
 
 ### Lifecycle Policies
-
-Applied to every repository (`aws_ecr_lifecycle_policy`, PETPLAT-19). Rules run by priority; an image expired by rule 1 is not counted by rule 2. The rule 2 `countNumber` is `keep_tagged_images`: **10 in dev, 30 in prod**, so an image prod still runs (manual sync) or may roll back to is not expired by newer CI pushes. Shown with the dev value:
 
 ```json
 {
   "rules": [
     {
       "rulePriority": 1,
-      "description": "Expire untagged images 7 days after push",
+      "description": "Keep last 10 images",
       "selection": {
-        "tagStatus": "untagged",
-        "countType": "sinceImagePushed",
-        "countUnit": "days",
-        "countNumber": 7
-      },
-      "action": { "type": "expire" }
-    },
-    {
-      "rulePriority": 2,
-      "description": "Keep the last 10 tagged images",
-      "selection": {
-        "tagStatus": "tagged",
-        "tagPatternList": ["*"],
+        "tagStatus": "any",
         "countType": "imageCountMoreThan",
         "countNumber": 10
       },
@@ -332,25 +315,21 @@ ECR Private: 500 MB free tier, then $0.10/GB/month. With 8 services at ~200 MB e
 
 | Parameter | Dev | Prod |
 |-----------|-----|------|
-| Engine | MySQL 8.4 LTS (standard support until 2029-07; 8.0 is in paid Extended Support since 2026-08) | MySQL 8.4 LTS |
-| Extended Support | Disabled (`engine_lifecycle_support`) | Disabled |
+| Engine | MySQL 8.0 | MySQL 8.0 |
 | Instance Class | `db.t4g.micro` | `db.t4g.micro` |
 | Multi-AZ | `false` | `false` (single-AZ, cost optimization for learning) |
-| Publicly Accessible | `false` (public subnet, no public IP) | `false` |
 | Allocated Storage | 20 GB | 20 GB |
-| Max Allocated Storage (autoscaling) | 30 GB (grows only when free space runs low) | 30 GB |
+| Max Allocated Storage (autoscaling) | 20 GB | 20 GB |
 | Storage Type | `gp2` | `gp2` |
 | Storage Encrypted | `true` (AWS default KMS key) | `true` (AWS default KMS key) |
-| Backup Retention | 7 days | 30 days |
-| Skip Final Snapshot | `true` | `false` (final snapshot `petclinic-prod-mysql-final`) |
+| Backup Retention | 7 days | 7 days |
+| Skip Final Snapshot | `true` | `true` |
 | Deletion Protection | `false` | `false` |
-| TLS | Required (`require_secure_transport = 1`) | Required |
-| Log Export | `error` log → CloudWatch, 7-day retention | `error` log, 30-day retention |
 
 > **Cost note:** db.t4g.micro (2 vCPU, 1 GiB) is AWS RDS free tier eligible (750 hrs/month for 12 months, 20 GB gp2 storage). Both dev and prod use identical sizing — this is a cost optimization for a learning project. In production, you would use db.r7g.large or higher with Multi-AZ, gp3 storage, 30-day backups, deletion protection, and a final snapshot. Students should understand these implications.
 | DB Identifier | `petclinic-dev-mysql` | `petclinic-prod-mysql` |
 | Master Username | `petclinic` | `petclinic` |
-| Master Password | Ephemeral `random_password`, write-only (`password_wo`), not in state | same |
+| Master Password | Generated via `random_password` | Generated via `random_password` |
 
 ### Parameter Group
 
@@ -358,7 +337,6 @@ ECR Private: 500 MB free tier, then $0.10/GB/month. With 8 services at ~200 MB e
 |-----------|-------|---------|
 | `character_set_server` | `utf8mb4` | Full Unicode support |
 | `collation_server` | `utf8mb4_unicode_ci` | Unicode collation |
-| `require_secure_transport` | `1` | Reject unencrypted connections |
 
 ### Database Schema
 
@@ -396,7 +374,7 @@ All three database services use a shared `petclinic` database. Each service's sc
 2. **Vets Service** schema — creates `vets`, `specialties`, `vet_specialties` (independent)
 3. **Visits Service** schema — creates `visits` (depends on `pets` from step 1)
 
-**Strategy:** Let Spring Boot auto-initialize schemas on first startup with `spring.sql.init.mode=always` and `mysql` profile. The init order is enforced by deploying customers-service before visits-service. Terraform creates the empty `petclinic` database (`db_name`). See ADR-0012.
+**Strategy:** Let Spring Boot auto-initialize schemas on first startup with `spring.sql.init.mode=always` and `mysql` profile. The init order is enforced by deploying customers-service before visits-service.
 
 ### Connection String Format
 
@@ -423,7 +401,7 @@ AWS Secrets Manager is purpose-built for storing secrets (database credentials, 
 
 > **Note:** Secret names use forward-slash convention (`petclinic/{env}/...`). All secrets are encrypted with the default AWS KMS key (`aws/secretsmanager`).
 
-RDS credentials are created by the RDS module with an **ephemeral** `random_password` (16+ chars, special characters) and stored as a JSON object. The password is passed through **write-only** arguments (`password_wo` on `aws_db_instance`, `secret_string_wo` on `aws_secretsmanager_secret_version`), so it is **never stored in Terraform state or plan files**. Bump `password_version` to rotate it. The secrets module handles non-RDS secrets only, and should use the same write-only pattern (`secret_string_wo`) for values such as the OpenAI key.
+RDS credentials are created by the RDS module with `random_password` (16+ chars, special characters) and stored as a JSON object. The secrets module handles non-RDS secrets only.
 
 ### External Secrets Operator (ESO)
 
@@ -996,9 +974,9 @@ Five IAM Roles for Service Accounts, each with OIDC trust policy scoped to a spe
 
 | Resource | Encryption at Rest | Encryption in Transit | Key |
 |----------|-------------------|----------------------|-----|
-| RDS MySQL | KMS (AWS default key) | TLS required (`require_secure_transport = 1`) | AWS managed |
+| RDS MySQL | KMS (AWS default key) | SSL available (not enforced by default) | AWS managed |
 | S3 (state bucket) | SSE-S3 (AES256) | HTTPS enforced | AWS managed |
-| EBS Volumes | Default encryption enabled (account-wide, `scripts/bootstrap-state.sh`); node root volumes also `encrypted = true` in the launch template | N/A | AWS managed |
+| EBS Volumes | Default encryption enabled | N/A | AWS managed |
 | ECR Images | AES256 | HTTPS | AWS managed |
 | Secrets Manager | KMS (AWS default `aws/secretsmanager` key) | HTTPS | AWS managed |
 | ALB | N/A | TLS termination (ACM cert) | ACM |
@@ -1073,16 +1051,9 @@ No NAT Gateway cost ($0 saved vs ~$35-65/mo with NAT).
 ### Build Command
 
 ```bash
-# Initial/manual build (PETPLAT-85), from the platform repo root:
-# Maven builds the 8 JARs, then docker buildx builds linux/arm64 images and pushes them to ECR.
-./scripts/build-push-images.sh --env dev
-
-# Equivalent per service (context = the module's target/ folder):
-./mvnw clean package -DskipTests
-docker buildx build --platform linux/arm64 -f docker/Dockerfile   --build-arg ARTIFACT_NAME=spring-petclinic-{service}-{version} --build-arg EXPOSED_PORT={port}   --provenance=false --sbom=false   -t {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{service}:{sha7} --push   spring-petclinic-{service}/target
+# Build all 8 Docker images for ARM64 (required for t4g Graviton nodes)
+./mvnw clean install -P buildDocker -Dcontainer.platform="linux/arm64"
 ```
-
-> The Maven `buildDocker` profile (`./mvnw clean install -P buildDocker -Dcontainer.platform="linux/arm64"`) also works but tags images `springcommunity/...` and needs a re-tag. The manual script does not use it. The application repo is never modified: the script builds in a temporary clone.
 
 > **Important:** EKS nodes are ARM64 (Graviton). All Docker images MUST be built for `linux/arm64`. The base image `eclipse-temurin:17` supports multi-arch. Local builds on Apple Silicon (M1/M2/M3) produce ARM images natively. CI/CD builds on x86 GitHub Actions runners require `docker buildx` with QEMU emulation (see [CI/CD Pipeline](#cicd-pipeline)).
 
@@ -1153,12 +1124,12 @@ docker buildx build --platform linux/arm64 -f docker/Dockerfile   --build-arg AR
 |---------------|------|-------------|---------|
 | `project` | string | Project name | `"petclinic"` |
 | `environment` | string | Environment | — |
-| `cluster_version` | string | Kubernetes version | `"1.37"` |
+| `cluster_version` | string | Kubernetes version | `"1.29"` |
 | `subnet_ids` | list(string) | Subnet IDs for cluster | — |
 | `cluster_sg_id` | string | Cluster security group ID | — |
 | `node_sg_id` | string | Node security group ID | — |
 | `node_instance_types` | list(string) | Instance types for nodes | `["t4g.small"]` |
-| `node_ami_type` | string | AMI type for nodes | `"AL2023_ARM_64_STANDARD"` |
+| `node_ami_type` | string | AMI type for nodes | `"AL2_ARM_64"` |
 | `node_min_size` | number | Min node count | `2` |
 | `node_max_size` | number | Max node count | `4` |
 | `node_desired_size` | number | Desired node count | `2` |
@@ -1184,21 +1155,18 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | Input Variable | Type | Description | Default |
 |---------------|------|-------------|---------|
 | `project` | string | Project name | `"petclinic"` |
-| `environment` | string | Environment name (dev/prod) | — |
 | `service_names` | list(string) | Service names for repos | — |
-| `image_tag_mutability` | string | Tag mutability (`MUTABLE` dev, `IMMUTABLE` prod) | `"MUTABLE"` |
-| `keep_tagged_images` | number | Tagged images kept per repo (env sets 10 dev / 30 prod) | `10` |
-| `untagged_expiry_days` | number | Days before untagged images expire | `7` |
-| `force_delete` | bool | Allow deleting repos that still hold images (`true` dev, `false` prod) | `false` |
 | `tags` | map(string) | Additional tags | `{}` |
+
+| Output | Type | Description |
+|--------|------|-------------|
+| `environment` | string | Environment name | — |
+| `image_tag_mutability` | string | Tag mutability | `"MUTABLE"` |
 
 | Output | Type | Description |
 |--------|------|-------------|
 | `repository_urls` | map(string) | Map of service_name → ECR repository URL |
 | `repository_arns` | map(string) | Map of service_name → ECR repository ARN |
-| `repository_names` | map(string) | Map of service_name → repository name |
-| `registry_url` | string | Registry host for `docker login` |
-| `registry_namespace_url` | string | Registry + `petclinic-{env}` (Helm `image.registry`) |
 
 > **Note:** ECR repos are created per environment (`petclinic-dev/`, `petclinic-prod/`). Tag mutability is MUTABLE for dev, IMMUTABLE for prod.
 
@@ -1214,18 +1182,7 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | `security_group_id` | string | RDS security group ID | — |
 | `instance_class` | string | RDS instance class | `"db.t4g.micro"` |
 | `allocated_storage` | number | Initial storage in GB | `20` |
-| `max_allocated_storage` | number | Max autoscale storage in GB (must exceed `allocated_storage` to enable autoscaling) | `30` |
-| `engine_version` | string | MySQL version | `"8.4"` |
-| `parameter_group_family` | string | Parameter group family | `"mysql8.4"` |
-| `secret_recovery_window_days` | number | Secret recovery window (0 dev, 30 prod) | `30` |
-| `apply_immediately` | bool | Apply changes now vs maintenance window | `false` |
-| `db_name` | string | Shared application database | `"petclinic"` |
-| `master_username` | string | Master username | `"petclinic"` |
-| `password_length` | number | Generated password length (16-41) | `24` |
-| `password_version` | number | Bump to rotate the write-only password | `1` |
-| `storage_type` | string | Storage type | `"gp2"` |
-| `ca_cert_identifier` | string | Pinned server CA | `"rds-ca-rsa2048-g1"` |
-| `log_retention_days` | number | Error log retention (7 dev, 30 prod) | `7` |
+| `max_allocated_storage` | number | Max autoscale storage in GB | `20` |
 | `multi_az` | bool | Multi-AZ deployment | `false` |
 | `backup_retention_period` | number | Backup retention in days | `7` |
 | `skip_final_snapshot` | bool | Skip final snapshot on delete | `true` |
@@ -1238,10 +1195,6 @@ Uses `aws_ecr_repository` with lifecycle policies, scan-on-push, and configurabl
 | `port` | number | RDS port (3306) |
 | `db_instance_id` | string | RDS instance ID |
 | `secret_arn` | string | Secrets Manager secret ARN for RDS credentials |
-| `secret_name` | string | `petclinic/{env}/rds-credentials` |
-| `db_instance_arn` | string | RDS instance ARN |
-| `db_name` | string | Database name (`petclinic`) |
-| `jdbc_url` | string | `jdbc:mysql://{endpoint}:3306/petclinic` |
 
 ### Module: `dns`
 
@@ -1583,4 +1536,3 @@ Architecture Decision Records are stored in `docs/adr/`.
 | ADR-0009 | Karpenter over Cluster Autoscaler | Accepted | Faster node provisioning, better Spot diversification, EC2 Fleet API. Industry trend replacing CAS. Trade-off: more complex IAM setup. |
 | ADR-0010 | ECR Private (production-correct pattern) | Accepted | Private ECR teaches the production pattern: IAM-controlled access, lifecycle policies, scan-on-push, tag immutability. Cost: ~$1/month — negligible. |
 | ADR-0011 | Secrets Manager for secrets storage | Accepted | Industry-standard secrets management ($0.40/secret/month, ~$1.20 total). Built-in rotation capability, fine-grained IAM. Teaches students the production-grade approach. |
-| ADR-0012 | Schema initialization via Spring Boot auto-init | Accepted | Each DB service runs its idempotent `schema.sql`/`data.sql` on startup (`mysql` profile). Terraform creates the empty `petclinic` DB; customers-service starts before visits-service (FK). See `docs/adr/0012-database-schema-initialization.md`. |

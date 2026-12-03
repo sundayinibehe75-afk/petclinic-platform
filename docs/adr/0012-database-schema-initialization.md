@@ -36,7 +36,7 @@ Use **option 1, Spring Boot auto-init**, as the spec requires.
   | `SPRING_DATASOURCE_PASSWORD` | key `password` | same Secret |
 
 - **Startup order:** the order comes from deployment, not from the scripts. customers-service must be Ready before visits-service starts. visits-service gets an init container that waits for customers-service (the same pattern as config-server → discovery-server). It will be added in `helm-values/visits-service.yaml` when the Helm values are written.
-- **TLS:** the parameter group sets `require_secure_transport = 1`. MySQL Connector/J negotiates TLS by default, so the URL needs no extra flags. Add `?sslMode=VERIFY_IDENTITY` once the RDS CA bundle is mounted.
+- **TLS:** SSL is available but not enforced (spec: Encryption Matrix). MySQL Connector/J negotiates TLS by default, so the URL needs no extra flags.
 
 **Consequences:**
 - Positive: no extra tooling, and the schema always matches the deployed code. A fresh environment builds itself on first boot. The scripts are idempotent, so restarts are safe.
@@ -45,4 +45,4 @@ Use **option 1, Spring Boot auto-init**, as the spec requires.
 - Negative: changes to existing tables are not handled. `CREATE TABLE IF NOT EXISTS` never alters a table that already exists, so a schema change needs a migration tool or a manual step.
 - Negative: if visits-service starts first on an empty database, it crash-loops until customers-service has created `pets`. The init container prevents this, and Kubernetes restarts would recover it anyway.
 
-**Verification (PETPLAT-24 "Tested", done after the services are deployed):** see `docs/runbook.md` → "RDS: Connect to the database from the cluster". Expect `SHOW TABLES;` in `petclinic` to list the 7 tables.
+**Verification (PETPLAT-24 "Tested", done after the services are deployed):** connect from a MySQL client pod in the cluster (the RDS SG only allows 3306 from the EKS nodes). Expect `SHOW TABLES;` in `petclinic` to list the 7 tables.

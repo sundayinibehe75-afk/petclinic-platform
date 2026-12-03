@@ -72,16 +72,6 @@ output "eks_ebs_csi_role_arn" {
   value       = module.eks.ebs_csi_role_arn
 }
 
-output "eks_public_access_cidrs" {
-  description = "CIDRs allowed to reach the prod EKS API endpoint (auto-detected IP + extras)"
-  value       = local.eks_public_access_cidrs
-}
-
-output "eks_extra_public_access_cidrs" {
-  description = "Extra (not auto-detected) EKS API CIDRs; read by scripts/update-eks-ip.sh"
-  value       = var.eks_extra_public_access_cidrs
-}
-
 output "eks_kubeconfig_command" {
   description = "Run this to point kubectl at the prod cluster"
   value       = module.eks.kubeconfig_command

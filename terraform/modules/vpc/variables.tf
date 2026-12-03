@@ -45,9 +45,6 @@ variable "availability_zones" {
     condition     = length(var.availability_zones) >= 2 && length(distinct(var.availability_zones)) == length(var.availability_zones)
     error_message = "availability_zones must contain at least 2 distinct AZs."
   }
-
-  # Equal-length check with public_subnet_cidrs is a precondition on
-  # aws_subnet.public in main.tf (cross-variable validation needs TF >= 1.9).
 }
 
 variable "tags" {
