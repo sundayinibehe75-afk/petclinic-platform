@@ -4,7 +4,7 @@
 # ALB with the ACM certificate, traffic goes to api-gateway pods on 8080.
 # Spec: docs/technical-spec.md#dns-and-ingress
 #
-# Before applying: replace REPLACE_WITH_ACM_CERTIFICATE_ARN with
+# certificate-arn is the dev ACM certificate (*.{domain}) from
 #   (cd terraform/environments/dev && terraform output -raw dns_certificate_arn)
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -22,7 +22,7 @@ metadata:
     kubernetes.io/ingress.class: alb
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
-    alb.ingress.kubernetes.io/certificate-arn: "REPLACE_WITH_ACM_CERTIFICATE_ARN"
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:eu-central-1:787235390442:certificate/38805608-0d35-41af-ba73-f06e470a1a00"
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /actuator/health

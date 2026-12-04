@@ -28,8 +28,9 @@ resource "aws_acm_certificate" "main" {
   domain_name       = "*.${var.domain_name}"
   validation_method = "DNS"
 
+  # ACM tag values may not contain "*", so the Name tag spells out "wildcard".
   tags = merge(var.tags, {
-    Name = "*.${var.domain_name}"
+    Name = "wildcard.${var.domain_name}"
   })
 }
 
