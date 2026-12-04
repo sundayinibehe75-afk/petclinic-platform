@@ -71,3 +71,14 @@ module "rds" {
 
   secret_recovery_window_days = var.rds_secret_recovery_window_days
 }
+
+# DNS: Route 53 hosted zone + wildcard ACM certificate (PETPLAT-32),
+# A/alias record petclinic-dev.{domain} -> ALB once the ALB exists (PETPLAT-31).
+# Spec: docs/technical-spec.md#dns-and-ingress
+module "dns" {
+  source = "../../modules/dns"
+
+  domain_name  = var.domain_name
+  record_name  = var.dns_record_name
+  alb_dns_name = var.dns_alb_dns_name
+}

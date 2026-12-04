@@ -168,3 +168,24 @@ variable "rds_secret_recovery_window_days" {
   type        = number
   default     = 0
 }
+
+# --- DNS (PETPLAT-32) ---------------------------------------------------------
+# Spec: docs/technical-spec.md#dns-and-ingress
+
+variable "domain_name" {
+  description = "Domain for the Route 53 hosted zone; the ACM certificate covers *.{domain_name}"
+  type        = string
+  default     = "inibehesunday.online"
+}
+
+variable "dns_record_name" {
+  description = "Host part of the dev record: petclinic-dev.{domain_name} -> ALB"
+  type        = string
+  default     = "petclinic-dev"
+}
+
+variable "dns_alb_dns_name" {
+  description = "DNS name of the ALB created from the Ingress (kubectl get ingress -n petclinic-dev). null = record not created yet"
+  type        = string
+  default     = null
+}

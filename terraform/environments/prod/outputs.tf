@@ -130,3 +130,8 @@ output "rds_secret_name" {
   description = "Name of the prod RDS credentials secret"
   value       = module.rds.secret_name
 }
+
+output "eks_lb_controller_role_arn" {
+  description = "IRSA role ARN for the prod AWS Load Balancer Controller (used by scripts/install-lb-controller.sh)"
+  value       = module.eks.lb_controller_role_arn
+}

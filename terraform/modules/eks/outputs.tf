@@ -65,3 +65,8 @@ output "kubeconfig_command" {
   description = "Command that adds this cluster to your local kubeconfig"
   value       = "aws eks update-kubeconfig --name ${aws_eks_cluster.main.name} --region ${data.aws_region.current.name}"
 }
+
+output "lb_controller_role_arn" {
+  description = "IRSA role ARN for the AWS Load Balancer Controller service account (PETPLAT-29)"
+  value       = aws_iam_role.lb_controller.arn
+}

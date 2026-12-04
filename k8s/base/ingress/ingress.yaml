@@ -1,0 +1,41 @@
+# Ingress for the API Gateway (PETPLAT-30).
+# The AWS Load Balancer Controller (scripts/install-lb-controller.sh) turns this
+# into an internet-facing ALB: HTTP 80 redirects to HTTPS 443, TLS ends at the
+# ALB with the ACM certificate, traffic goes to api-gateway pods on 8080.
+# Spec: docs/technical-spec.md#dns-and-ingress
+#
+# Before applying: replace REPLACE_WITH_ACM_CERTIFICATE_ARN with
+#   (cd terraform/environments/dev && terraform output -raw dns_certificate_arn)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-gateway
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: frontend
+  annotations:
+    # Spec annotation set. Kubernetes accepts this legacy annotation together
+    # with spec.ingressClassName only when both say "alb".
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/certificate-arn: "REPLACE_WITH_ACM_CERTIFICATE_ARN"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health
+    alb.ingress.kubernetes.io/healthcheck-port: "8080"
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8080

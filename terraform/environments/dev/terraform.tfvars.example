@@ -17,3 +17,9 @@ eks_cluster_admin_principal_arns = [
   "arn:aws:iam::111122223333:user/your-cli-user",
   "arn:aws:iam::111122223333:role/managed/AccountFullAccessRole",
 ]
+
+# DNS (PETPLAT-31/32) — the domain defaults to inibehesunday.online in variables.tf.
+# After the Ingress has created the ALB, set its hostname here to create
+# petclinic-dev.{domain} -> ALB:
+#   kubectl get ingress api-gateway -n petclinic-dev -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+# dns_alb_dns_name = "k8s-petclini-apigatew-0123456789-0123456789.eu-central-1.elb.amazonaws.com"

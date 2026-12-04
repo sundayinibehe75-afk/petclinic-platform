@@ -391,3 +391,59 @@ resource "aws_iam_role_policy_attachment" "ebs_csi" {
   role       = aws_iam_role.ebs_csi.name
   policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
 }
+
+# -----------------------------------------------------------------------------
+# IRSA role for the AWS Load Balancer Controller (PETPLAT-29)
+# Spec: petclinic-{env}-lb-controller-role, trusted only by
+# kube-system/aws-load-balancer-controller on this cluster's OIDC.
+# Policy: the official controller IAM policy for v3.7.1, copied unchanged from
+# kubernetes-sigs/aws-load-balancer-controller docs/install/iam_policy.json.
+# -----------------------------------------------------------------------------
+
+resource "aws_iam_policy" "lb_controller" {
+  name        = "${local.name_prefix}-lb-controller-policy"
+  description = "AWS Load Balancer Controller IAM policy (v3.7.1) for ${local.cluster_name}"
+  policy      = file("${path.module}/lb-controller-iam-policy.json")
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-lb-controller-policy"
+  })
+}
+
+data "aws_iam_policy_document" "lb_controller_assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.eks.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_provider}:sub"
+      values   = ["system:serviceaccount:kube-system:aws-load-balancer-controller"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_provider}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "lb_controller" {
+  name               = "${local.name_prefix}-lb-controller-role"
+  assume_role_policy = data.aws_iam_policy_document.lb_controller_assume_role.json
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-lb-controller-role"
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "lb_controller" {
+  role       = aws_iam_role.lb_controller.name
+  policy_arn = aws_iam_policy.lb_controller.arn
+}

@@ -130,3 +130,30 @@ output "rds_secret_name" {
   description = "Name of the dev RDS credentials secret"
   value       = module.rds.secret_name
 }
+
+output "eks_lb_controller_role_arn" {
+  description = "IRSA role ARN for the dev AWS Load Balancer Controller (used by scripts/install-lb-controller.sh)"
+  value       = module.eks.lb_controller_role_arn
+}
+
+# --- DNS (PETPLAT-32) ---
+
+output "dns_zone_id" {
+  description = "Route 53 hosted zone ID"
+  value       = module.dns.zone_id
+}
+
+output "dns_zone_name_servers" {
+  description = "Name servers to set as Custom DNS at the domain registrar"
+  value       = module.dns.zone_name_servers
+}
+
+output "dns_certificate_arn" {
+  description = "ACM certificate ARN (*.{domain}) for the Ingress certificate-arn annotation"
+  value       = module.dns.certificate_arn
+}
+
+output "dns_alb_record_fqdn" {
+  description = "petclinic-dev.{domain} once the ALB record exists (null before)"
+  value       = module.dns.alb_record_fqdn
+}
