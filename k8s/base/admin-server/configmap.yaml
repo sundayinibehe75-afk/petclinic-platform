@@ -1,0 +1,15 @@
+# ConfigMap (non-secret settings) for admin-server (PETPLAT-44).
+# Spring Boot Admin dashboard for all services.
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-server
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: admin-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+data:
+  CONFIG_SERVER_URL: "http://config-server:8888"

@@ -1,0 +1,22 @@
+# ClusterIP Service for api-gateway (PETPLAT-43).
+# Frontend + routing to the domain services. Target of the ALB Ingress (k8s/base/ingress/ingress.yaml).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: frontend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

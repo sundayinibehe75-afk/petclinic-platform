@@ -1,0 +1,22 @@
+# ClusterIP Service for discovery-server (PETPLAT-40).
+# Eureka service registry. Starts second (waits for config-server); application services wait for it.
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: discovery-server
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: discovery-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: discovery-server
+  ports:
+    - name: http
+      port: 8761
+      targetPort: http
+      protocol: TCP

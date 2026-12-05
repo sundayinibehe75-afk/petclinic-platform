@@ -1,0 +1,48 @@
+# Base manifests for the 8 services (PETPLAT-39..44), used by the overlays in
+# k8s/overlays/{dev,prod}/. Deploy through an overlay, never the base alone:
+# the base has placeholder images (:TAG) and RDS endpoints.
+#
+# Not listed here, applied on their own:
+#   k8s/base/namespaces.yaml          (before everything else)
+#   k8s/base/external-secrets/*.yaml  (after the namespaces)
+#   k8s/base/ingress/ingress.yaml     (after api-gateway)
+#
+# Order in which the pods come up is enforced by init containers, not by the
+# order of this list (config-server -> discovery-server -> the others;
+# visits-service also waits for customers-service).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - config-server/serviceaccount.yaml
+  - config-server/configmap.yaml
+  - config-server/service.yaml
+  - config-server/deployment.yaml
+  - discovery-server/serviceaccount.yaml
+  - discovery-server/configmap.yaml
+  - discovery-server/service.yaml
+  - discovery-server/deployment.yaml
+  - customers-service/serviceaccount.yaml
+  - customers-service/configmap.yaml
+  - customers-service/service.yaml
+  - customers-service/deployment.yaml
+  - visits-service/serviceaccount.yaml
+  - visits-service/configmap.yaml
+  - visits-service/service.yaml
+  - visits-service/deployment.yaml
+  - vets-service/serviceaccount.yaml
+  - vets-service/configmap.yaml
+  - vets-service/service.yaml
+  - vets-service/deployment.yaml
+  - genai-service/serviceaccount.yaml
+  - genai-service/configmap.yaml
+  - genai-service/service.yaml
+  - genai-service/deployment.yaml
+  - api-gateway/serviceaccount.yaml
+  - api-gateway/configmap.yaml
+  - api-gateway/service.yaml
+  - api-gateway/deployment.yaml
+  - admin-server/serviceaccount.yaml
+  - admin-server/configmap.yaml
+  - admin-server/service.yaml
+  - admin-server/deployment.yaml

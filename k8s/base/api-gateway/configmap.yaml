@@ -1,0 +1,16 @@
+# ConfigMap (non-secret settings) for api-gateway (PETPLAT-43).
+# Frontend + routing to the domain services. Target of the ALB Ingress (k8s/base/ingress/ingress.yaml).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: frontend
+data:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+  DISCOVERY_SERVER_URL: "http://discovery-server:8761/eureka/"

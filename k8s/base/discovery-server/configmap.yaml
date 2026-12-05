@@ -1,0 +1,15 @@
+# ConfigMap (non-secret settings) for discovery-server (PETPLAT-40).
+# Eureka service registry. Starts second (waits for config-server); application services wait for it.
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: discovery-server
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: discovery-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+data:
+  CONFIG_SERVER_URL: "http://config-server:8888"

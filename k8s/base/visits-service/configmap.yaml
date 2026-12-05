@@ -1,0 +1,18 @@
+# ConfigMap (non-secret settings) for visits-service (PETPLAT-41).
+# Visit records (RDS MySQL). visits.pet_id has a foreign key to pets, so it also waits for customers-service (ADR-0012).
+# SPRING_DATASOURCE_URL: placeholder; the overlay sets the RDS endpoint from
+#   (cd terraform/environments/{env} && terraform output -raw rds_jdbc_url)
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: visits-service
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: visits-service
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+data:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+  SPRING_DATASOURCE_URL: "jdbc:mysql://{rds-endpoint}:3306/petclinic"

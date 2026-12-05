@@ -1,0 +1,95 @@
+# Prod overlay (PETPLAT-46, PETPLAT-47).
+# Deploy:  kubectl apply -k k8s/overlays/prod
+# Before:  kubectl apply -f k8s/base/namespaces.yaml, prod ExternalSecrets,
+#          and Metrics Server on the cluster (PETPLAT-72; the HPAs need it).
+#
+# Prod settings, to be carried over into helm-values/prod.yaml (E-16):
+#   namespace        petclinic-prod
+#   replicaCount     2: config-server, discovery-server (HA), api-gateway,
+#                    customers, visits, vets; 1: genai-service, admin-server
+#   autoscaling      HPA (hpa.yaml), target CPU 70%:
+#                    api-gateway 2-6; customers, visits, vets 2-4; genai 1-3
+#   resources        same as base. Nodes are t4g.small (2 GiB), so prod
+#                    scales out with replicas/HPA instead of bigger pods.
+#   image.repository 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/{service}
+#   image.tag        commit SHA (37ca5c6); prod repos are IMMUTABLE, CI pushes
+#                    the images before prod is deployed.
+#   SPRING_DATASOURCE_URL (customers, visits, vets)
+#                    jdbc:mysql://petclinic-prod-mysql...:3306/petclinic, from
+#                    (cd terraform/environments/prod && terraform output -raw rds_jdbc_url)
+# Spec: docs/technical-spec.md#prod-overlay-k8soverlaysprod
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: petclinic-prod
+
+resources:
+  - ../../base
+  - hpa.yaml
+
+replicas:
+  - name: config-server
+    count: 2
+  - name: discovery-server
+    count: 2
+  - name: api-gateway
+    count: 2
+  - name: customers-service
+    count: 2
+  - name: visits-service
+    count: 2
+  - name: vets-service
+    count: 2
+  - name: genai-service
+    count: 1
+  - name: admin-server
+    count: 1
+
+images:
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/config-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/config-server
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/discovery-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/discovery-server
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/customers-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/customers-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/visits-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/visits-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/vets-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/vets-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/genai-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/genai-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/api-gateway"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/api-gateway
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/admin-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod/admin-server
+    newTag: 37ca5c6
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: customers-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-prod-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+  - target:
+      kind: ConfigMap
+      name: visits-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-prod-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+  - target:
+      kind: ConfigMap
+      name: vets-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-prod-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic

@@ -1,0 +1,22 @@
+# ClusterIP Service for visits-service (PETPLAT-41).
+# Visit records (RDS MySQL). visits.pet_id has a foreign key to pets, so it also waits for customers-service (ADR-0012).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: visits-service
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: visits-service
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: visits-service
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+      protocol: TCP

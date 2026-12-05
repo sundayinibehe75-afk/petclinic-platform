@@ -1,0 +1,22 @@
+# ClusterIP Service for config-server (PETPLAT-39).
+# Spring Cloud Config Server (Git backend). Starts first; every other service waits for it.
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: config-server
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: config-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: config-server
+  ports:
+    - name: http
+      port: 8888
+      targetPort: http
+      protocol: TCP

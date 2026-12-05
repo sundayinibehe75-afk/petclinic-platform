@@ -1,0 +1,22 @@
+# ClusterIP Service for vets-service (PETPLAT-41).
+# Vets and specialties (RDS MySQL). The production profile turns on the Caffeine cache (spec: Spring Profiles).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: vets-service
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: vets-service
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vets-service
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http
+      protocol: TCP

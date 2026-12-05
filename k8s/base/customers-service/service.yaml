@@ -1,0 +1,22 @@
+# ClusterIP Service for customers-service (PETPLAT-41).
+# Owners and pets (RDS MySQL). Creates the types/owners/pets tables on startup (ADR-0012).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: customers-service
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: customers-service
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: customers-service
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+      protocol: TCP

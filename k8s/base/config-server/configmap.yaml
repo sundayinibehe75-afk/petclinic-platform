@@ -1,0 +1,17 @@
+# ConfigMap (non-secret settings) for config-server (PETPLAT-39).
+# Spring Cloud Config Server (Git backend). Starts first; every other service waits for it.
+# GIT_REPO: the config repository (spec: Config Server Details).
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-server
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: config-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+data:
+  GIT_REPO: "https://github.com/spring-petclinic/spring-petclinic-microservices-config"
+  CONFIG_SERVER_URL: "http://config-server:8888"

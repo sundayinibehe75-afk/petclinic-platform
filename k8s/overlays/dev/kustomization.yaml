@@ -1,0 +1,93 @@
+# Dev overlay (PETPLAT-45).
+# Deploy:  kubectl apply -k k8s/overlays/dev
+# Before:  kubectl apply -f k8s/base/namespaces.yaml, then the ExternalSecrets
+#          in k8s/base/external-secrets/ (the pods read rds-credentials and
+#          openai-api-key).
+#
+# Dev settings, to be carried over into helm-values/dev.yaml (E-16):
+#   namespace        petclinic-dev
+#   replicaCount     1 for all 8 services
+#   resources        same as base (spec: 100m/500m CPU, 200m/1000m for
+#                    api-gateway; 128Mi/512Mi memory)
+#   image.repository 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/{service}
+#   image.tag        commit SHA; initial deploy uses 37ca5c6 (PETPLAT-85).
+#                    Later CI writes the new SHA to helm-values/{service}.yaml.
+#   SPRING_DATASOURCE_URL (customers, visits, vets)
+#                    jdbc:mysql://petclinic-dev-mysql...:3306/petclinic, from
+#                    (cd terraform/environments/dev && terraform output -raw rds_jdbc_url)
+#   autoscaling      off (no HPA), podDisruptionBudget off
+# Spec: docs/technical-spec.md#dev-overlay-k8soverlaysdev
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: petclinic-dev
+
+resources:
+  - ../../base
+
+replicas:
+  - name: config-server
+    count: 1
+  - name: discovery-server
+    count: 1
+  - name: customers-service
+    count: 1
+  - name: visits-service
+    count: 1
+  - name: vets-service
+    count: 1
+  - name: genai-service
+    count: 1
+  - name: api-gateway
+    count: 1
+  - name: admin-server
+    count: 1
+
+images:
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/config-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/config-server
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/discovery-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/discovery-server
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/customers-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/customers-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/visits-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/visits-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/vets-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/vets-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/genai-service"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/genai-service
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/api-gateway"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/api-gateway
+    newTag: 37ca5c6
+  - name: "{account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/admin-server"
+    newName: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev/admin-server
+    newTag: 37ca5c6
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: customers-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-dev-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+  - target:
+      kind: ConfigMap
+      name: visits-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-dev-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+  - target:
+      kind: ConfigMap
+      name: vets-service
+    patch: |-
+      - op: replace
+        path: /data/SPRING_DATASOURCE_URL
+        value: jdbc:mysql://petclinic-dev-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic

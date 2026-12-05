@@ -1,0 +1,22 @@
+# ClusterIP Service for genai-service (PETPLAT-42).
+# AI chat assistant (OpenAI). OPENAI_API_KEY comes from the ESO-synced Secret openai-api-key.
+# Spec: docs/technical-spec.md#kubernetes-manifests
+apiVersion: v1
+kind: Service
+metadata:
+  name: genai-service
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: genai-service
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: genai-service
+  ports:
+    - name: http
+      port: 8084
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,32 @@
+# Namespaces for the petclinic application (PETPLAT-38).
+# One namespace per environment. Pod Security Admission: enforce baseline,
+# warn on anything that is not restricted.
+# Applied on its own (kubectl apply -f k8s/base/namespaces.yaml) before the
+# ExternalSecrets and the overlays: it is not part of k8s/base/kustomization.yaml,
+# because an overlay's `namespace:` setting would rename these objects.
+# Spec: docs/technical-spec.md#namespaces
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: petclinic-dev
+  labels:
+    app.kubernetes.io/name: petclinic-dev
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+    environment: dev
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: petclinic-prod
+  labels:
+    app.kubernetes.io/name: petclinic-prod
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+    environment: prod
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
