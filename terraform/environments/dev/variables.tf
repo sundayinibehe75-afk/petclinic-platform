@@ -189,3 +189,12 @@ variable "dns_alb_dns_name" {
   type        = string
   default     = null
 }
+
+# --- Secrets (PETPLAT-33) -----------------------------------------------------
+# Spec: docs/technical-spec.md#secrets-management
+
+variable "openai_api_key" {
+  description = "OpenAI API key stored in petclinic/dev/openai-api-key. Set it with the TF_VAR_openai_api_key environment variable; never put it in a file"
+  type        = string
+  sensitive   = true
+}

@@ -82,3 +82,15 @@ module "dns" {
   record_name  = var.dns_record_name
   alb_dns_name = var.dns_alb_dns_name
 }
+
+# Secrets: non-RDS application secrets in Secrets Manager (PETPLAT-33).
+# RDS credentials live in the rds module. The OpenAI key comes from
+# TF_VAR_openai_api_key and is never written to a file.
+# Spec: docs/technical-spec.md#secrets-management
+module "secrets" {
+  source = "../../modules/secrets"
+
+  project        = var.project
+  environment    = var.environment
+  openai_api_key = var.openai_api_key
+}

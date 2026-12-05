@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-05
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -10,6 +10,8 @@
 - [EKS: Add a user or role to a cluster](#procedure-add-a-user-or-role-to-a-cluster) (PETPLAT-14)
 - [EKS: Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions) (PETPLAT-84)
 - [ECR: Build and push the initial images](#procedure-build-and-push-the-initial-images) (PETPLAT-85)
+- [Secrets: Install the External Secrets Operator](#procedure-install-the-external-secrets-operator) (PETPLAT-34)
+- [Secrets: Add a new secret](#procedure-add-a-new-secret) (PETPLAT-34)
 
 ---
 
@@ -158,3 +160,83 @@ Images are built from the application repo (`../spring-petclinic-microservices`,
 **Rollback:**
 - Dev (MUTABLE): delete a bad image with `aws ecr batch-delete-image --region eu-central-1 --repository-name petclinic-dev/{service} --image-ids imageTag={tag}`, or fix the code, commit, and re-run (new SHA = new tag).
 - Prod (IMMUTABLE): tags cannot be overwritten. Push a new commit (new tag) and point Helm values at it.
+
+---
+
+## Secrets (External Secrets Operator)
+
+Secret values live only in AWS Secrets Manager under `petclinic/{env}/...`, encrypted with the AWS-managed `aws/secretsmanager` key. `petclinic/{env}/rds-credentials` is created by `terraform/modules/rds/`, and `petclinic/{env}/openai-api-key` by `terraform/modules/secrets/` (value from `TF_VAR_openai_api_key`). The External Secrets Operator (ESO) runs in the `external-secrets` namespace as the service account `external-secrets-sa`. That account assumes the IRSA role `petclinic-{env}-eso-role` (`terraform/modules/eks/`), which may only `GetSecretValue`/`DescribeSecret` on `petclinic/{env}/*`. The `ClusterSecretStore` `aws-secrets-manager` (`k8s/base/external-secrets/cluster-secret-store.yaml`) points ESO at Secrets Manager. Each `ExternalSecret` in `k8s/base/external-secrets/` then creates a Kubernetes Secret and refreshes it every hour.
+
+### Procedure: Install the External Secrets Operator
+
+**When:** First setup of a cluster, or after the cluster was recreated
+**Who:** A cluster admin; kubectl, helm and terraform installed; the environment applied (EKS and `module.eks.aws_iam_role.eso`)
+**Time:** 5 minutes
+
+ESO is installed with `kubectl apply`: the CRDs come from the ESO release bundle, and the controller manifests are rendered from the pinned Helm chart with `helm template`. Helm itself keeps no release in the cluster.
+
+**Steps:**
+1. Point kubectl at the cluster (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster)). Set the ESO version and read the IRSA role ARN (`dev` shown; use `prod` for prod):
+   ```bash
+   ESO_VERSION=2.15.0
+   ROLE_ARN=$(cd terraform/environments/dev && terraform output -raw eks_eso_role_arn)
+   echo "$ROLE_ARN"
+   ```
+2. Create the namespace and apply the CRDs (server-side, because the CRDs are too large for a client-side apply):
+   ```bash
+   kubectl create namespace external-secrets
+   kubectl apply --server-side -f "https://raw.githubusercontent.com/external-secrets/external-secrets/v${ESO_VERSION}/deploy/crds/bundle.yaml"
+   ```
+3. Render the controller, webhook and cert controller, then apply them. The service account `external-secrets-sa` gets the IRSA annotation:
+   ```bash
+   helm repo add external-secrets https://charts.external-secrets.io
+   helm repo update external-secrets
+   helm template external-secrets external-secrets/external-secrets --version "$ESO_VERSION" --namespace external-secrets --set installCRDs=false --set serviceAccount.name=external-secrets-sa --set-string "serviceAccount.annotations.eks\.amazonaws\.com/role-arn=${ROLE_ARN}" | kubectl apply -n external-secrets -f -
+   kubectl rollout status deployment -n external-secrets --timeout=5m
+   ```
+4. Create the ClusterSecretStore:
+   ```bash
+   kubectl apply -f k8s/base/external-secrets/cluster-secret-store.yaml
+   ```
+
+**Verify:**
+- `kubectl get pods -n external-secrets` shows the `external-secrets`, `external-secrets-webhook` and `external-secrets-cert-controller` pods `Running`.
+- `kubectl get sa external-secrets-sa -n external-secrets -o jsonpath='{.metadata.annotations}'` shows the `eks.amazonaws.com/role-arn` annotation.
+- `kubectl get clustersecretstore aws-secrets-manager` shows `STATUS Valid` and `READY True`.
+
+**Rollback:**
+- Delete what step 3 applied: re-run the same `helm template ... |` command with `kubectl delete -n external-secrets -f -`, then `kubectl delete clustersecretstore aws-secrets-manager`. Existing Kubernetes Secrets stay; they just stop refreshing.
+
+### Procedure: Add a new secret
+
+**When:** A service needs a new secret value (API key, password, token)
+**Who:** Someone allowed to run `terraform apply` for the environment, plus kubectl access to the cluster
+**Time:** 15 minutes
+
+**Steps:**
+1. Add the secret to `terraform/modules/secrets/`. Name it `petclinic/{env}/{name}` so the ESO role can read it. Use an `aws_secretsmanager_secret` plus an `aws_secretsmanager_secret_version`, a `sensitive = true` variable for the value (no default), and an ARN output. Pass the variable through `terraform/environments/{env}/main.tf` and `variables.tf` the same way as `openai_api_key`.
+2. Set the value only as an environment variable, never in a file:
+   ```bash
+   export TF_VAR_{variable_name}='{value}'
+   ```
+3. Plan and apply. The plan should show only the new `aws_secretsmanager_secret` and `aws_secretsmanager_secret_version`:
+   ```bash
+   (cd terraform/environments/dev && terraform plan -out plan.out)
+   (cd terraform/environments/dev && terraform apply plan.out)
+   ```
+4. Copy `k8s/base/external-secrets/openai-api-key.yaml` to `k8s/base/external-secrets/{name}.yaml`. Change `metadata.name`, the `app.kubernetes.io/name` label, `target.name`, `data[].secretKey` (the key name the app reads) and `data[].remoteRef.key` (`petclinic/{env}/{name}`). For a JSON secret, add `remoteRef.property` per key, as `rds-credentials.yaml` does.
+5. Apply it:
+   ```bash
+   kubectl apply -f k8s/base/external-secrets/{name}.yaml
+   ```
+
+**Verify:**
+- `kubectl get externalsecret {name} -n petclinic-{env}` shows `STATUS SecretSynced` and `READY True`.
+- `kubectl get secret {name} -n petclinic-{env}` exists. List its key names without printing the values:
+  ```bash
+  kubectl get secret {name} -n petclinic-{env} -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
+  ```
+
+**Rollback:**
+- `kubectl delete externalsecret {name} -n petclinic-{env}` (this also deletes the Kubernetes Secret it owns). Then remove the resources from `terraform/modules/secrets/`, plan and apply.
+

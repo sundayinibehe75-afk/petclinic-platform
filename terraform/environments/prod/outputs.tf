@@ -135,3 +135,15 @@ output "eks_lb_controller_role_arn" {
   description = "IRSA role ARN for the prod AWS Load Balancer Controller (used by scripts/install-lb-controller.sh)"
   value       = module.eks.lb_controller_role_arn
 }
+
+# --- Secrets / ESO (PETPLAT-33, PETPLAT-37) ---
+
+output "secrets_openai_secret_arn" {
+  description = "ARN of petclinic/prod/openai-api-key (for ESO)"
+  value       = module.secrets.openai_secret_arn
+}
+
+output "eks_eso_role_arn" {
+  description = "IRSA role ARN for the prod External Secrets Operator (eks.amazonaws.com/role-arn on external-secrets-sa)"
+  value       = module.eks.eso_role_arn
+}

@@ -168,3 +168,12 @@ variable "rds_secret_recovery_window_days" {
   type        = number
   default     = 30
 }
+
+# --- Secrets (PETPLAT-33) -----------------------------------------------------
+# Spec: docs/technical-spec.md#secrets-management
+
+variable "openai_api_key" {
+  description = "OpenAI API key stored in petclinic/prod/openai-api-key. Set it with the TF_VAR_openai_api_key environment variable; never put it in a file"
+  type        = string
+  sensitive   = true
+}

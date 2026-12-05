@@ -1,6 +1,7 @@
 # Module: eks — EKS cluster, IAM roles and OIDC provider (PETPLAT-12),
 #              managed node group (PETPLAT-13), access entries (PETPLAT-14),
-#              managed add-ons + EBS CSI IRSA role (PETPLAT-84).
+#              managed add-ons + EBS CSI IRSA role (PETPLAT-84),
+#              External Secrets Operator IRSA role (PETPLAT-37).
 #
 # All-public design (ADR-0001): control plane ENIs and nodes sit in public
 # subnets; the security groups from the vpc module are the perimeter.
@@ -9,6 +10,7 @@
 
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
+data "aws_caller_identity" "current" {}
 
 locals {
   name_prefix  = "${var.project}-${var.environment}"
@@ -446,4 +448,77 @@ resource "aws_iam_role" "lb_controller" {
 resource "aws_iam_role_policy_attachment" "lb_controller" {
   role       = aws_iam_role.lb_controller.name
   policy_arn = aws_iam_policy.lb_controller.arn
+}
+
+# -----------------------------------------------------------------------------
+# IRSA role for the External Secrets Operator (PETPLAT-37)
+# Spec: petclinic-{env}-eso-role, trusted only by
+# external-secrets/external-secrets-sa on this cluster's OIDC.
+# Read-only access to this environment's secrets only (petclinic/{env}/*):
+# dev and prod share one AWS account, so petclinic/* would let the dev
+# cluster read prod secrets.
+# No kms:Decrypt: secrets use the AWS-managed aws/secretsmanager key (spec),
+# which Secrets Manager decrypts on the caller's behalf.
+# -----------------------------------------------------------------------------
+
+data "aws_iam_policy_document" "eso_assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.eks.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_provider}:sub"
+      values   = ["system:serviceaccount:external-secrets:external-secrets-sa"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_provider}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "eso" {
+  statement {
+    sid    = "ReadPetclinicSecrets"
+    effect = "Allow"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:DescribeSecret",
+    ]
+    resources = [
+      "arn:${local.partition}:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:${var.project}/${var.environment}/*",
+    ]
+  }
+}
+
+resource "aws_iam_policy" "eso" {
+  name        = "${local.name_prefix}-eso-policy"
+  description = "External Secrets Operator: read ${var.project}/${var.environment}/* secrets from Secrets Manager"
+  policy      = data.aws_iam_policy_document.eso.json
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-eso-policy"
+  })
+}
+
+resource "aws_iam_role" "eso" {
+  name               = "${local.name_prefix}-eso-role"
+  assume_role_policy = data.aws_iam_policy_document.eso_assume_role.json
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-eso-role"
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "eso" {
+  role       = aws_iam_role.eso.name
+  policy_arn = aws_iam_policy.eso.arn
 }

@@ -1,0 +1,26 @@
+# ExternalSecret for the genai-service OpenAI API key (PETPLAT-36).
+# Reads the plaintext secret petclinic/dev/openai-api-key (created by the
+# secrets module, PETPLAT-33) and writes the K8s Secret "openai-api-key" with
+# the key OPENAI_API_KEY. The value never appears in this file.
+# Spec: docs/technical-spec.md#externalsecret-manifests
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: openai-api-key
+  namespace: petclinic-dev
+  labels:
+    app.kubernetes.io/name: openai-api-key
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: backend
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: openai-api-key
+  data:
+    - secretKey: OPENAI_API_KEY
+      remoteRef:
+        key: petclinic/dev/openai-api-key

@@ -157,3 +157,15 @@ output "dns_alb_record_fqdn" {
   description = "petclinic-dev.{domain} once the ALB record exists (null before)"
   value       = module.dns.alb_record_fqdn
 }
+
+# --- Secrets / ESO (PETPLAT-33, PETPLAT-37) ---
+
+output "secrets_openai_secret_arn" {
+  description = "ARN of petclinic/dev/openai-api-key (for ESO)"
+  value       = module.secrets.openai_secret_arn
+}
+
+output "eks_eso_role_arn" {
+  description = "IRSA role ARN for the dev External Secrets Operator (eks.amazonaws.com/role-arn on external-secrets-sa)"
+  value       = module.eks.eso_role_arn
+}

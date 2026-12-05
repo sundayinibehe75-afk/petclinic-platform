@@ -70,3 +70,8 @@ output "lb_controller_role_arn" {
   description = "IRSA role ARN for the AWS Load Balancer Controller service account (PETPLAT-29)"
   value       = aws_iam_role.lb_controller.arn
 }
+
+output "eso_role_arn" {
+  description = "IRSA role ARN for the External Secrets Operator service account (PETPLAT-37)"
+  value       = aws_iam_role.eso.arn
+}
