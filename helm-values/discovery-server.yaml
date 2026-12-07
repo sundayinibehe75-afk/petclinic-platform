@@ -1,0 +1,49 @@
+# Helm values for discovery-server (PETPLAT-108). Source: k8s/base/discovery-server/ (PETPLAT-40).
+# Eureka service registry. Starts second, after config-server.
+# Used with:  helm upgrade --install discovery-server helm/petclinic-service/ -n petclinic-{env} \
+#               -f helm-values/discovery-server.yaml -f helm-values/{env}.yaml
+# Env-specific settings (namespace, ECR registry, RDS URL, prod replicas/HPA/PDB)
+# live in helm-values/{dev,prod}.yaml, not here.
+# Spec: docs/technical-spec.md#helm-charts
+name: discovery-server
+component: infrastructure
+
+# Image: {image.registry from env file}/discovery-server:{tag}
+image:
+  name: discovery-server
+  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+
+containerPort: 8761
+service:
+  port: 8761
+
+springProfiles: "docker"
+
+# ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
+configData:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+
+secrets: []
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health/readiness
+  liveness:
+    path: /actuator/health/liveness
+
+# Startup order: wait until these answer before starting.
+initContainers:
+  - name: wait-for-config-server
+    url: http://config-server:8888/actuator/health

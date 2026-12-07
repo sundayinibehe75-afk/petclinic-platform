@@ -1,0 +1,10 @@
+# Generic chart shared by all 8 Petclinic services (PETPLAT-107, ADR-0007).
+# Per-service values: helm-values/{service}.yaml
+# Per-env values:     helm-values/{dev,prod}.yaml
+# Spec: docs/technical-spec.md#helm-charts
+apiVersion: v2
+name: petclinic-service
+description: Generic Helm chart for the Spring Petclinic microservices (one release per service)
+type: application
+version: 0.1.0
+appVersion: "3.4.1"

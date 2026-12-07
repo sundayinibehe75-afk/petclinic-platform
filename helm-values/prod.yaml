@@ -1,0 +1,128 @@
+# Prod environment values (PETPLAT-109). Applied after the per-service file:
+#   helm upgrade --install {service} helm/petclinic-service/ -n petclinic-prod \
+#     -f helm-values/{service}.yaml -f helm-values/prod.yaml
+# Carries over k8s/overlays/prod (PETPLAT-46, PETPLAT-47) plus the PDBs that
+# the PETPLAT-109 AC asks for. Resources are NOT raised (see below).
+# Spec: docs/technical-spec.md#prod-overlay-k8soverlaysprod, #helm-charts
+#
+# =============================================================================
+# HOW THIS FILE WORKS: top level vs. the services: map
+# =============================================================================
+# This one file is used for ALL 8 services. Helm merges it over the service
+# file, so a top-level key here applies to every service the same way.
+#
+#   Top level   -> same for every service (namespace, registry, RDS URL,
+#                  pull policy, "features off by default").
+#   services:   -> per-service prod settings, keyed by the service name
+#                  (the `name:` in helm-values/{service}.yaml).
+#
+# When the chart renders e.g. api-gateway, it takes the normal merged values
+# and lays services.api-gateway on top (helper "petclinic.values" in
+# helm/petclinic-service/templates/_helpers.tpl). The other 7 entries are
+# ignored for that release. Final order, later wins:
+#   chart values.yaml < api-gateway.yaml < prod.yaml < prod.yaml services.api-gateway
+#
+# Rule: an entry under services: can switch something ON or set a number,
+# it cannot switch it OFF (the merge skips false/0/""). That is why
+# autoscaling and PDB are disabled at the top level and enabled per service.
+# =============================================================================
+
+namespace: petclinic-prod
+
+image:
+  registry: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-prod
+  # Always, as in the deployed manifests (approved decision #1). Prod ECR
+  # repos are immutable, so a SHA tag always means the same image.
+  pullPolicy: Always
+
+# RDS endpoint for customers, visits and vets (their configData uses it):
+#   (cd terraform/environments/prod && terraform output -raw rds_jdbc_url)
+database:
+  jdbcUrl: jdbc:mysql://petclinic-prod-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+
+# Off by default; turned on per service below.
+autoscaling:
+  enabled: false
+podDisruptionBudget:
+  enabled: false
+
+# -----------------------------------------------------------------------------
+# Per-service prod settings.
+# replicaCount and autoscaling: exactly as k8s/overlays/prod (kustomization.yaml + hpa.yaml).
+# podDisruptionBudget: spec "Pod Disruption Budgets (Prod only)" table, minAvailable=1,
+#   only for the 6 services with 2 replicas (a PDB on a 1-replica service blocks
+#   node drains), so not genai-service or admin-server.
+# resources: none here on purpose. Prod uses the per-service values from
+#   helm-values/{service}.yaml, which match the spec "Resource Requests and
+#   Limits" table (512Mi memory, 500m CPU, api-gateway 1000m CPU).
+#   DEVIATION (user-approved 2026-12-07): the PETPLAT-109 AC says prod gets
+#   "larger resources", but the spec gives exact limits sized for the
+#   t4g.small nodes (2 GiB), so the spec wins and prod limits equal dev's.
+# -----------------------------------------------------------------------------
+services:
+  config-server:
+    replicaCount: 2
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  discovery-server:
+    replicaCount: 2
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  api-gateway:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  customers-service:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  visits-service:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  vets-service:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+
+  genai-service:
+    replicaCount: 1
+    autoscaling:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 70
+
+  admin-server:
+    replicaCount: 1

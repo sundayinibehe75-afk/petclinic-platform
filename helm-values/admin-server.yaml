@@ -1,0 +1,51 @@
+# Helm values for admin-server (PETPLAT-108). Source: k8s/base/admin-server/ (PETPLAT-44).
+# Spring Boot Admin dashboard.
+# Used with:  helm upgrade --install admin-server helm/petclinic-service/ -n petclinic-{env} \
+#               -f helm-values/admin-server.yaml -f helm-values/{env}.yaml
+# Env-specific settings (namespace, ECR registry, RDS URL, prod replicas/HPA/PDB)
+# live in helm-values/{dev,prod}.yaml, not here.
+# Spec: docs/technical-spec.md#helm-charts
+name: admin-server
+component: infrastructure
+
+# Image: {image.registry from env file}/admin-server:{tag}
+image:
+  name: admin-server
+  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+
+containerPort: 9090
+service:
+  port: 9090
+
+springProfiles: "docker"
+
+# ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
+configData:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+
+secrets: []
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health/readiness
+  liveness:
+    path: /actuator/health/liveness
+
+# Startup order: wait until these answer before starting.
+initContainers:
+  - name: wait-for-config-server
+    url: http://config-server:8888/actuator/health
+  - name: wait-for-discovery-server
+    url: http://discovery-server:8761/actuator/health

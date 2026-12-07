@@ -1,0 +1,52 @@
+# Helm values for api-gateway (PETPLAT-108). Source: k8s/base/api-gateway/ (PETPLAT-43).
+# Spring Cloud Gateway + AngularJS frontend. The only public-facing service (Ingress -> api-gateway).
+# Used with:  helm upgrade --install api-gateway helm/petclinic-service/ -n petclinic-{env} \
+#               -f helm-values/api-gateway.yaml -f helm-values/{env}.yaml
+# Env-specific settings (namespace, ECR registry, RDS URL, prod replicas/HPA/PDB)
+# live in helm-values/{dev,prod}.yaml, not here.
+# Spec: docs/technical-spec.md#helm-charts
+name: api-gateway
+component: frontend
+
+# Image: {image.registry from env file}/api-gateway:{tag}
+image:
+  name: api-gateway
+  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+
+containerPort: 8080
+service:
+  port: 8080
+
+springProfiles: "docker"
+
+# ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
+configData:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+  DISCOVERY_SERVER_URL: "http://discovery-server:8761/eureka/"
+
+secrets: []
+
+env: []
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 128Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health/readiness
+  liveness:
+    path: /actuator/health/liveness
+
+# Startup order: wait until these answer before starting.
+initContainers:
+  - name: wait-for-config-server
+    url: http://config-server:8888/actuator/health
+  - name: wait-for-discovery-server
+    url: http://discovery-server:8761/actuator/health

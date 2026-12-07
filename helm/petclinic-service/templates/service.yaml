@@ -1,0 +1,19 @@
+{{- /* ClusterIP Service (PETPLAT-107). Mirrors k8s/base/{service}/service.yaml. */ -}}
+{{- $v := include "petclinic.values" . | fromYaml }}
+{{- $ctx := dict "v" $v "root" $ }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "petclinic.name" $v }}
+  namespace: {{ include "petclinic.namespace" $ctx }}
+  labels:
+    {{- include "petclinic.labels" $ctx | nindent 4 }}
+spec:
+  type: {{ $v.service.type }}
+  selector:
+    {{- include "petclinic.selectorLabels" $v | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $v.service.port | int }}
+      targetPort: http
+      protocol: TCP

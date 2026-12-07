@@ -1,0 +1,82 @@
+{{- /*
+Deployment (PETPLAT-107). Mirrors k8s/base/{service}/deployment.yaml:
+startup/readiness/liveness probes, resources, wait-for init containers,
+pod + container securityContext, env from ConfigMap and Secrets.
+$v = merged values (see "petclinic.values" in _helpers.tpl).
+*/ -}}
+{{- $v := include "petclinic.values" . | fromYaml }}
+{{- $ctx := dict "v" $v "root" $ }}
+{{- $name := include "petclinic.name" $v }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "petclinic.namespace" $ctx }}
+  labels:
+    {{- include "petclinic.labels" $ctx | nindent 4 }}
+spec:
+  {{- /* Rendered also when an HPA exists, as in the prod overlay (approved decision #10). */}}
+  replicas: {{ $v.replicaCount | int }}
+  selector:
+    matchLabels:
+      {{- include "petclinic.selectorLabels" $v | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "petclinic.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with $v.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.initContainers }}
+      initContainers:
+        {{- range . }}
+        - name: {{ .name }}
+          image: {{ $v.initContainerDefaults.image }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          command: ['sh', '-c', 'until wget -qO- {{ .url }}; do sleep 5; done']
+          resources:
+            {{- toYaml $v.initContainerDefaults.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $v.containerSecurityContext | nindent 12 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "petclinic.image" $v | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $v.containerPort | int }}
+          {{- if $v.configData }}
+          envFrom:
+            - configMapRef:
+                name: {{ $name }}
+          {{- end }}
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: {{ $v.springProfiles | quote }}
+            {{- with $v.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- range $v.secrets }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretName }}
+                  key: {{ .key }}
+            {{- end }}
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          {{- with $v.probes.startup }}
+          startupProbe:
+            {{- include "petclinic.probe" . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            {{- include "petclinic.probe" $v.probes.readiness | nindent 12 }}
+          livenessProbe:
+            {{- include "petclinic.probe" $v.probes.liveness | nindent 12 }}
+          securityContext:
+            {{- toYaml $v.containerSecurityContext | nindent 12 }}

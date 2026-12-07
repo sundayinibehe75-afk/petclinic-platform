@@ -1,0 +1,27 @@
+{{- /*
+ConfigMap (PETPLAT-107): non-secret settings, loaded by the Deployment with
+envFrom. Rendered only when configData is set.
+
+Each value goes through tpl, so a value file can reference other values.
+Example: helm-values/customers-service.yaml has
+  SPRING_DATASOURCE_URL: "{{ .Values.database.jdbcUrl }}"
+and helm-values/{dev,prod}.yaml set database.jdbcUrl to that environment's
+RDS endpoint. tpl sees the merged values ($v), so .Values here includes the
+env file and its services.<name> entry.
+*/ -}}
+{{- $v := include "petclinic.values" . | fromYaml }}
+{{- $ctx := dict "v" $v "root" $ }}
+{{- if $v.configData }}
+{{- $tplCtx := dict "Values" $v "Release" $.Release "Chart" $.Chart "Capabilities" $.Capabilities "Template" $.Template }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "petclinic.name" $v }}
+  namespace: {{ include "petclinic.namespace" $ctx }}
+  labels:
+    {{- include "petclinic.labels" $ctx | nindent 4 }}
+data:
+  {{- range $key, $value := $v.configData }}
+  {{ $key }}: {{ tpl ($value | toString) $tplCtx | quote }}
+  {{- end }}
+{{- end }}

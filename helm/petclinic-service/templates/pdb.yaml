@@ -1,0 +1,22 @@
+{{- /*
+PodDisruptionBudget (PETPLAT-107). Rendered only when
+podDisruptionBudget.enabled is true (prod, per service via services.<name>).
+Only enable it for services with 2+ replicas: minAvailable=1 on a
+1-replica service blocks node drains.
+*/ -}}
+{{- $v := include "petclinic.values" . | fromYaml }}
+{{- $ctx := dict "v" $v "root" $ }}
+{{- if $v.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "petclinic.name" $v }}
+  namespace: {{ include "petclinic.namespace" $ctx }}
+  labels:
+    {{- include "petclinic.labels" $ctx | nindent 4 }}
+spec:
+  minAvailable: {{ $v.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "petclinic.selectorLabels" $v | nindent 6 }}
+{{- end }}

@@ -1,0 +1,30 @@
+# Dev environment values (PETPLAT-109). Applied after the per-service file:
+#   helm upgrade --install {service} helm/petclinic-service/ -n petclinic-dev \
+#     -f helm-values/{service}.yaml -f helm-values/dev.yaml
+# Carries over k8s/overlays/dev (PETPLAT-45):
+#   1 replica per service, no HPA, no PDB, base resources (what runs today).
+# This file is shared by all 8 services: only settings that are the same for
+# every service go here. Resources stay as set in helm-values/{service}.yaml
+# (the spec "Resource Requests and Limits" table; prod uses the same limits,
+# see the deviation note in helm-values/prod.yaml).
+# Spec: docs/technical-spec.md#dev-overlay-k8soverlaysdev, #helm-charts
+
+namespace: petclinic-dev
+
+replicaCount: 1
+
+image:
+  registry: 787235390442.dkr.ecr.eu-central-1.amazonaws.com/petclinic-dev
+  # Always, as in the deployed manifests (approved decision #1; chart default is IfNotPresent).
+  pullPolicy: Always
+
+# RDS endpoint for customers, visits and vets (their configData uses it):
+#   (cd terraform/environments/dev && terraform output -raw rds_jdbc_url)
+database:
+  jdbcUrl: jdbc:mysql://petclinic-dev-mysql.c766wqkachv7.eu-central-1.rds.amazonaws.com:3306/petclinic
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false

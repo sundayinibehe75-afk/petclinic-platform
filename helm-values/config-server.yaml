@@ -1,0 +1,49 @@
+# Helm values for config-server (PETPLAT-108). Source: k8s/base/config-server/ (PETPLAT-39).
+# Spring Cloud Config Server (Git backend). Starts first; every other service waits for it.
+# Used with:  helm upgrade --install config-server helm/petclinic-service/ -n petclinic-{env} \
+#               -f helm-values/config-server.yaml -f helm-values/{env}.yaml
+# Env-specific settings (namespace, ECR registry, RDS URL, prod replicas/HPA/PDB)
+# live in helm-values/{dev,prod}.yaml, not here.
+# Spec: docs/technical-spec.md#helm-charts
+name: config-server
+component: infrastructure
+
+# Image: {image.registry from env file}/config-server:{tag}
+image:
+  name: config-server
+  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+
+containerPort: 8888
+service:
+  port: 8888
+
+springProfiles: "docker"
+
+# ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
+configData:
+  GIT_REPO: "https://github.com/spring-petclinic/spring-petclinic-microservices-config"
+  CONFIG_SERVER_URL: "http://config-server:8888"
+
+secrets: []
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Config Server uses /actuator/health for all three probes (spec: Health Probes).
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health
+  liveness:
+    path: /actuator/health
+
+# Starts first: no init containers.
+initContainers: []

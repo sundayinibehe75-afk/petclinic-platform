@@ -1,0 +1,11 @@
+{{- $v := include "petclinic.values" . | fromYaml -}}
+{{- $name := include "petclinic.name" $v -}}
+{{- $ns := include "petclinic.namespace" (dict "v" $v "root" $) -}}
+{{ $name }} ({{ include "petclinic.image" $v }}) released as "{{ .Release.Name }}" in namespace {{ $ns }}.
+
+Watch the rollout (startup probe allows up to 5 minutes):
+  kubectl -n {{ $ns }} rollout status deployment/{{ $name }}
+
+Check health from inside the cluster:
+  kubectl -n {{ $ns }} port-forward svc/{{ $name }} {{ $v.service.port | int }}:{{ $v.service.port | int }}
+  curl http://localhost:{{ $v.service.port | int }}/actuator/health

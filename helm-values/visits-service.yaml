@@ -1,0 +1,61 @@
+# Helm values for visits-service (PETPLAT-108). Source: k8s/base/visits-service/ (PETPLAT-41).
+# Visit records (RDS MySQL). Waits for customers-service too (FK to pets).
+# Used with:  helm upgrade --install visits-service helm/petclinic-service/ -n petclinic-{env} \
+#               -f helm-values/visits-service.yaml -f helm-values/{env}.yaml
+# Env-specific settings (namespace, ECR registry, RDS URL, prod replicas/HPA/PDB)
+# live in helm-values/{dev,prod}.yaml, not here.
+# Spec: docs/technical-spec.md#helm-charts
+name: visits-service
+component: backend
+
+# Image: {image.registry from env file}/visits-service:{tag}
+image:
+  name: visits-service
+  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+
+containerPort: 8082
+service:
+  port: 8082
+
+springProfiles: "docker,mysql"
+
+# ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
+configData:
+  CONFIG_SERVER_URL: "http://config-server:8888"
+  SPRING_DATASOURCE_URL: "{{ .Values.database.jdbcUrl }}"   # database.jdbcUrl is set in helm-values/{env}.yaml
+
+# From the rds-credentials Secret (ExternalSecret k8s/base/external-secrets/rds-credentials.yaml, PETPLAT-35)
+secrets:
+  - name: SPRING_DATASOURCE_USERNAME
+    secretName: rds-credentials
+    key: username
+  - name: SPRING_DATASOURCE_PASSWORD
+    secretName: rds-credentials
+    key: password
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+probes:
+  startup:
+    path: /actuator/health
+  readiness:
+    path: /actuator/health/readiness
+  liveness:
+    path: /actuator/health/liveness
+
+# Startup order: wait until these answer before starting. Visits also waits for customers-service (FK to pets).
+initContainers:
+  - name: wait-for-config-server
+    url: http://config-server:8888/actuator/health
+  - name: wait-for-discovery-server
+    url: http://discovery-server:8761/actuator/health
+  - name: wait-for-customers-service
+    url: http://customers-service:8081/actuator/health

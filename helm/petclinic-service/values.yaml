@@ -1,0 +1,137 @@
+# Chart defaults, common to all 8 services (PETPLAT-107).
+# Values merge order (later wins):
+#   1. this file (chart defaults)
+#   2. helm-values/{service}.yaml   (ports, env, secrets, init containers, image name/tag)
+#   3. helm-values/{env}.yaml       (namespace, ECR registry, RDS URL, pull policy)
+#   4. services.{name} in the env file (per-service env settings, e.g. prod
+#      replicas/HPA/PDB/limits); merged by the templates, see _helpers.tpl
+# Spec: docs/technical-spec.md#values-yaml-defaults
+
+# Service name. Used for every resource name, the selector and the DNS name
+# other services call (config-server:8888 ...). Set per service; deliberately
+# NOT derived from the release name, because ArgoCD names releases
+# "{service}-{env}".
+name: ""
+
+# app.kubernetes.io/component label: infrastructure | backend | frontend
+component: backend
+
+# Namespace written into every resource. Empty = the release namespace (-n).
+namespace: ""
+
+replicaCount: 1
+
+# Rendered as "{registry}/{name}:{tag}"
+#   = {account}.dkr.ecr.eu-central-1.amazonaws.com/petclinic-{env}/{service}:{sha}
+image:
+  registry: ""           # Set per environment (helm-values/{env}.yaml)
+  name: ""               # Set per service: ECR image name only, e.g. config-server
+  tag: "latest"          # Overridden per service (commit SHA, written by CI)
+  pullPolicy: IfNotPresent
+
+# Port the container listens on (named "http" in the pod).
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 8080             # Overridden per service
+
+# SPRING_PROFILES_ACTIVE for the main container.
+springProfiles: "docker"
+
+# Non-secret settings, rendered into the ConfigMap and loaded with envFrom.
+# Values are rendered with tpl, so they may reference other values,
+# e.g. "{{ .Values.database.jdbcUrl }}".
+configData: {}
+
+# Extra plain env vars for the main container (Kubernetes EnvVar list).
+env: []
+
+# Env vars read from Kubernetes Secrets (synced by ESO from Secrets Manager).
+# - name: SPRING_DATASOURCE_PASSWORD
+#   secretName: rds-credentials
+#   key: password
+secrets: []
+
+# Set per environment; referenced by the DB services' configData.
+database:
+  jdbcUrl: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Startup probe holds off readiness/liveness until Spring Boot is up
+# (30 x 10s = up to 5 min), so no initialDelaySeconds is needed.
+# initialDelaySeconds is rendered only if set.
+probes:
+  startup:
+    path: /actuator/health
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readiness:
+    path: /actuator/health/readiness
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  liveness:
+    path: /actuator/health/liveness
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+# Wait-for init containers (startup order). Each entry becomes a busybox
+# container that polls the URL until it answers:
+# - name: wait-for-config-server
+#   url: http://config-server:8888/actuator/health
+initContainers: []
+
+# Shared settings for every wait-for init container. Pull policy follows
+# image.pullPolicy.
+initContainerDefaults:
+  image: busybox:1.36
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 50m
+      memory: 32Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+serviceAccount:
+  # IRSA: eks.amazonaws.com/role-arn: arn:aws:iam::{account}:role/...
+  annotations: {}
+
+# Pod securityContext
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container securityContext (main and init containers)
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+  readOnlyRootFilesystem: false  # Spring Boot needs /tmp for file uploads and caching
+
+# Per-service overrides that belong to an environment, keyed by service name.
+# Used by helm-values/prod.yaml; see the comments there and in _helpers.tpl.
+services: {}
