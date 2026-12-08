@@ -169,3 +169,15 @@ output "eks_eso_role_arn" {
   description = "IRSA role ARN for the dev External Secrets Operator (eks.amazonaws.com/role-arn on external-secrets-sa)"
   value       = module.eks.eso_role_arn
 }
+
+# --- CI / GitHub OIDC (PETPLAT-52) ---
+
+output "github_actions_role_arn" {
+  description = "GitHub Actions role ARN; set as the AWS_ROLE_ARN secret in the application repo"
+  value       = module.github_oidc.role_arn
+}
+
+output "github_oidc_provider_arn" {
+  description = "ARN of the token.actions.githubusercontent.com OIDC provider"
+  value       = module.github_oidc.oidc_provider_arn
+}

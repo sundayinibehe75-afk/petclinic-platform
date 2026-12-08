@@ -198,3 +198,11 @@ variable "openai_api_key" {
   type        = string
   sensitive   = true
 }
+
+# --- CI / GitHub OIDC (PETPLAT-52) ---
+
+variable "github_app_repository" {
+  description = "Application repo fork ({owner}/{repo}) whose main branch may assume the GitHub Actions role"
+  type        = string
+  default     = "sundayinibehe75-afk/spring-petclinic-microservices"
+}

@@ -94,3 +94,18 @@ module "secrets" {
   environment    = var.environment
   openai_api_key = var.openai_api_key
 }
+
+# CI: GitHub Actions OIDC provider + ECR push role (PETPLAT-52).
+# Account-wide (one OIDC provider per account), so only dev calls this module.
+# Only main of the application repo fork may assume the role, and it may
+# only push to the petclinic-dev/* ECR repos.
+# Spec: docs/technical-spec.md#oidc-federation-no-long-lived-credentials
+module "github_oidc" {
+  source = "../../modules/github-oidc"
+
+  project             = var.project
+  environment         = var.environment
+  github_repository   = var.github_app_repository
+  github_branch       = "main"
+  ecr_repository_arns = values(module.ecr.repository_arns)
+}

@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-05
+**Last Updated:** 2026-12-08
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -12,6 +12,8 @@
 - [ECR: Build and push the initial images](#procedure-build-and-push-the-initial-images) (PETPLAT-85)
 - [Secrets: Install the External Secrets Operator](#procedure-install-the-external-secrets-operator) (PETPLAT-34)
 - [Secrets: Add a new secret](#procedure-add-a-new-secret) (PETPLAT-34)
+- [CI: Configure OIDC federation for GitHub Actions](#procedure-configure-oidc-federation-for-github-actions) (PETPLAT-52)
+- Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
 
@@ -240,3 +242,65 @@ ESO is installed with `kubectl apply`: the CRDs come from the ESO release bundle
 **Rollback:**
 - `kubectl delete externalsecret {name} -n petclinic-{env}` (this also deletes the Kubernetes Secret it owns). Then remove the resources from `terraform/modules/secrets/`, plan and apply.
 
+---
+
+## CI (GitHub Actions OIDC)
+
+GitHub Actions in the application repo fork gets short-lived AWS credentials through OIDC federation: no access keys are stored anywhere. Terraform lives in `terraform/modules/github-oidc/` and is called once, from `terraform/environments/dev/`, because an AWS account can have only one `token.actions.githubusercontent.com` provider.
+
+| Item | Value |
+|------|-------|
+| OIDC provider | `token.actions.githubusercontent.com`, audience `sts.amazonaws.com` |
+| IAM role | `petclinic-github-actions-role` |
+| Trust | `sts:AssumeRoleWithWebIdentity`, `sub` = `repo:{owner}/spring-petclinic-microservices:ref:refs/heads/main` (variable `github_app_repository` in `terraform/environments/dev/variables.tf`) |
+| Permissions | `ecr:GetAuthorizationToken` (AWS only accepts `Resource "*"` for it), plus `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` on the 8 `petclinic-dev/*` repositories |
+
+### Procedure: Configure OIDC federation for GitHub Actions
+
+**When:** First CI setup, or after the role or the app repo fork changes
+**Who:** Someone allowed to run `terraform apply` for dev, and an admin of the application repo fork on GitHub
+**Time:** 15 minutes
+
+**Steps:**
+1. Check that `github_app_repository` in `terraform/environments/dev/variables.tf` matches the fork's remote:
+   ```bash
+   git -C ../spring-petclinic-microservices remote get-url origin
+   ```
+2. Plan and apply dev. The plan should add `aws_iam_openid_connect_provider.github`, `aws_iam_role.github_actions` and `aws_iam_role_policy.ecr_push` under `module.github_oidc`:
+   ```bash
+   (cd terraform/environments/dev && terraform plan -out plan.out)
+   (cd terraform/environments/dev && terraform apply plan.out)
+   ```
+3. Read the role ARN:
+   ```bash
+   (cd terraform/environments/dev && terraform output -raw github_actions_role_arn)
+   ```
+4. Set the GitHub Secrets in the application repo fork (`gh` asks for each value; nothing lands in shell history):
+   ```bash
+   gh secret set AWS_REGION     -R {owner}/spring-petclinic-microservices
+   gh secret set AWS_ROLE_ARN   -R {owner}/spring-petclinic-microservices
+   gh secret set AWS_ACCOUNT_ID -R {owner}/spring-petclinic-microservices
+   ```
+   Values: `eu-central-1`, the ARN from step 3, and the output of `aws sts get-caller-identity --query Account --output text`.
+5. In the workflow, request an OIDC token and assume the role:
+   ```yaml
+   permissions:
+     id-token: write
+     contents: read
+   steps:
+     - uses: aws-actions/configure-aws-credentials@v4
+       with:
+         role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+         aws-region: ${{ secrets.AWS_REGION }}
+   ```
+
+**Verify:**
+- The trust policy shows the app repo and `refs/heads/main`, and the action is `sts:AssumeRoleWithWebIdentity`:
+  ```bash
+  aws iam get-role --role-name petclinic-github-actions-role --query Role.AssumeRolePolicyDocument
+  ```
+- `gh secret list -R {owner}/spring-petclinic-microservices` lists the three secrets.
+- A workflow run on `main` passes the `configure-aws-credentials` step. A run from any other branch or repo fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+
+**Rollback:**
+- Remove the `github_oidc` module block from `terraform/environments/dev/main.tf` (and its outputs), then plan and apply. Delete the secrets with `gh secret delete {name} -R {owner}/spring-petclinic-microservices`.
