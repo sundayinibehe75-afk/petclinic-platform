@@ -13,6 +13,8 @@
 - [Secrets: Install the External Secrets Operator](#procedure-install-the-external-secrets-operator) (PETPLAT-34)
 - [Secrets: Add a new secret](#procedure-add-a-new-secret) (PETPLAT-34)
 - [CI: Configure OIDC federation for GitHub Actions](#procedure-configure-oidc-federation-for-github-actions) (PETPLAT-52)
+- [CI: Review Trivy scan results](#procedure-review-trivy-scan-results) (PETPLAT-105)
+- [CI: Accept a CVE in the Trivy allowlist](#procedure-accept-a-cve-in-the-trivy-allowlist) (PETPLAT-105)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -275,14 +277,19 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
    ```bash
    (cd terraform/environments/dev && terraform output -raw github_actions_role_arn)
    ```
-4. Set the GitHub Secrets in the application repo fork (`gh` asks for each value; nothing lands in shell history):
+4. Set the non-sensitive values as GitHub repository variables in the application repo fork:
    ```bash
-   gh secret set AWS_REGION     -R {owner}/spring-petclinic-microservices
-   gh secret set AWS_ROLE_ARN   -R {owner}/spring-petclinic-microservices
-   gh secret set AWS_ACCOUNT_ID -R {owner}/spring-petclinic-microservices
+   gh variable set AWS_REGION     --body eu-central-1 -R {owner}/spring-petclinic-microservices
+   gh variable set AWS_ACCOUNT_ID --body "$(aws sts get-caller-identity --query Account --output text)" -R {owner}/spring-petclinic-microservices
+   gh variable set PLATFORM_REPO  --body {owner}/petclinic-platform -R {owner}/spring-petclinic-microservices
    ```
-   Values: `eu-central-1`, the ARN from step 3, and the output of `aws sts get-caller-identity --query Account --output text`.
-5. In the workflow, request an OIDC token and assume the role:
+5. Set the two GitHub Secrets (`gh` asks for each value, so nothing lands in shell history):
+   ```bash
+   gh secret set AWS_ROLE_ARN        -R {owner}/spring-petclinic-microservices
+   gh secret set PLATFORM_REPO_TOKEN -R {owner}/spring-petclinic-microservices
+   ```
+   Values: the ARN from step 3, and a fine-grained PAT, created by hand under GitHub → Settings → Developer settings, with **Contents: Read and write** on `{owner}/petclinic-platform` only. `build-push.yml` uses it to send the `app-image-built` dispatch.
+6. In the workflow, request an OIDC token and assume the role:
    ```yaml
    permissions:
      id-token: write
@@ -291,7 +298,7 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
      - uses: aws-actions/configure-aws-credentials@v4
        with:
          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-         aws-region: ${{ secrets.AWS_REGION }}
+         aws-region: ${{ vars.AWS_REGION }}
    ```
 
 **Verify:**
@@ -299,8 +306,86 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
   ```bash
   aws iam get-role --role-name petclinic-github-actions-role --query Role.AssumeRolePolicyDocument
   ```
-- `gh secret list -R {owner}/spring-petclinic-microservices` lists the three secrets.
+- `gh variable list -R {owner}/spring-petclinic-microservices` shows `AWS_REGION`, `AWS_ACCOUNT_ID` and `PLATFORM_REPO`.
+- `gh secret list -R {owner}/spring-petclinic-microservices` shows `AWS_ROLE_ARN` and `PLATFORM_REPO_TOKEN`.
 - A workflow run on `main` passes the `configure-aws-credentials` step. A run from any other branch or repo fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
 
 **Rollback:**
-- Remove the `github_oidc` module block from `terraform/environments/dev/main.tf` (and its outputs), then plan and apply. Delete the secrets with `gh secret delete {name} -R {owner}/spring-petclinic-microservices`.
+- Remove the `github_oidc` module block from `terraform/environments/dev/main.tf` (and its outputs), then plan and apply. Delete the variables with `gh variable delete {name} -R {owner}/spring-petclinic-microservices` and the secrets with `gh secret delete {name} -R {owner}/spring-petclinic-microservices`.
+
+---
+
+## CI (Trivy image scanning)
+
+`build-push.yml` in the application repo fork calls the reusable `.github/workflows/ecr-build-push.yml` once per changed service. After the Maven build, and before the push to ECR, Trivy scans the local image twice:
+
+| Scan | Result | Effect |
+|------|--------|--------|
+| CRITICAL | `trivy-critical-{service}.txt` (table) | Any finding fails the job (`exit-code: "1"`). The tag and push steps don't run, and no `app-image-built` dispatch is sent |
+| HIGH | `trivy-high-{service}.json` | Never blocks. The job shows a `Trivy HIGH ({service})` warning listing the CVE IDs |
+
+Both files are uploaded as the artifact `trivy-results-{service}-{sha}` (kept 30 days), even when the job fails. Accepted CVEs are listed in `.trivyignore` at the root of the application repo; both scans read it.
+
+### Procedure: Review Trivy scan results
+
+**When:** A `Build {service}` job failed at "Trivy scan — CRITICAL", or shows a Trivy HIGH warning
+**Who:** Developer or platform engineer with read access to the application repo fork
+**Time:** 10 minutes
+
+**Steps:**
+1. Find the run:
+   ```bash
+   gh run list -R {owner}/spring-petclinic-microservices --workflow build-push.yml --limit 5
+   ```
+2. Download the scan results of that run:
+   ```bash
+   gh run download {run-id} -R {owner}/spring-petclinic-microservices --pattern 'trivy-results-*' --dir trivy-results
+   ```
+3. Read the CRITICAL table (CVE, package, installed version, fixed version):
+   ```bash
+   cat trivy-results/trivy-results-{service}-{sha}/trivy-critical-{service}.txt
+   ```
+4. List the HIGH findings:
+   ```bash
+   jq -r '.Results[]?.Vulnerabilities[]? | [.VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "no fix")] | @tsv' trivy-results/trivy-results-{service}-{sha}/trivy-high-{service}.json
+   ```
+5. Decide what to do with each CRITICAL CVE:
+   - **Fixed version exists in a Maven dependency:** upgrade the dependency in the app, push to `main`, and the pipeline runs again.
+   - **Fixed version exists in the base image (`eclipse-temurin:17`):** re-run the job (`gh run rerun {run-id} --failed -R {owner}/spring-petclinic-microservices`). The build pulls the latest patched base image.
+   - **No fix, or not exploitable here:** accept it with the next procedure.
+
+**Verify:**
+- After the fix, the `Build {service}` job passes "Trivy scan — CRITICAL" and the image `petclinic-dev/{service}:{sha}` is in ECR:
+  ```bash
+  aws ecr describe-images --repository-name petclinic-dev/{service} --image-ids imageTag={sha} --region eu-central-1
+  ```
+
+**Rollback:**
+- Nothing to undo: reviewing changes nothing.
+
+### Procedure: Accept a CVE in the Trivy allowlist
+
+**When:** A CRITICAL CVE has no fix, or is reviewed and judged not exploitable in this platform
+**Who:** Platform engineer, with sign-off from the team lead (an accepted CVE ships to the cluster)
+**Time:** 15 minutes
+
+**Steps:**
+1. In the application repo fork, add the CVE ID to `.trivyignore` with a comment above it saying why it is accepted, when to re-check it, and the Jira ticket:
+   ```
+   # CVE-YYYY-NNNNN: no fix in eclipse-temurin:17 as of YYYY-MM-DD; not reachable (no XML parsing).
+   # Re-evaluate: when the base image ships a fix. Ref: PETPLAT-xxx
+   CVE-YYYY-NNNNN
+   ```
+2. Commit and push to `main`:
+   ```bash
+   git -C ../spring-petclinic-microservices add .trivyignore
+   git -C ../spring-petclinic-microservices commit -m "PETPLAT-xxx: accept CVE-YYYY-NNNNN in Trivy allowlist"
+   git -C ../spring-petclinic-microservices push origin main
+   ```
+3. `.trivyignore` is outside the service folders, so `dorny/paths-filter` builds nothing for this push. Re-running the failed run doesn't help either: it checks out the old commit, without the new `.trivyignore`. The allowlist applies from the next push that changes `spring-petclinic-{service}/`. To rebuild now, put the `.trivyignore` change in the same commit as a change to that service's folder.
+
+**Verify:**
+- "Trivy scan — CRITICAL" passes for the service, and the CVE no longer appears in `trivy-critical-{service}.txt`.
+
+**Rollback:**
+- Delete the line (and its comment) from `.trivyignore`, commit and push. The next build blocks on the CVE again.
