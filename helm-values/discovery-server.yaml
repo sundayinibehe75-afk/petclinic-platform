@@ -7,26 +7,19 @@
 # Spec: docs/technical-spec.md#helm-charts
 name: discovery-server
 component: infrastructure
-
 # Image: {image.registry from env file}/discovery-server:{tag}
 image:
   name: discovery-server
-  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
-
+  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8761
 service:
   port: 8761
-
 springProfiles: "docker"
-
 # ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
 configData:
   CONFIG_SERVER_URL: "http://config-server:8888"
-
 secrets: []
-
 env: []
-
 resources:
   requests:
     cpu: 100m
@@ -34,7 +27,6 @@ resources:
   limits:
     cpu: 500m
     memory: 512Mi
-
 probes:
   startup:
     path: /actuator/health
@@ -42,7 +34,6 @@ probes:
     path: /actuator/health/readiness
   liveness:
     path: /actuator/health/liveness
-
 # Startup order: wait until these answer before starting.
 initContainers:
   - name: wait-for-config-server

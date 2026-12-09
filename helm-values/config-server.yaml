@@ -7,27 +7,20 @@
 # Spec: docs/technical-spec.md#helm-charts
 name: config-server
 component: infrastructure
-
 # Image: {image.registry from env file}/config-server:{tag}
 image:
   name: config-server
-  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
-
+  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8888
 service:
   port: 8888
-
 springProfiles: "docker"
-
 # ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
 configData:
   GIT_REPO: "https://github.com/spring-petclinic/spring-petclinic-microservices-config"
   CONFIG_SERVER_URL: "http://config-server:8888"
-
 secrets: []
-
 env: []
-
 resources:
   requests:
     cpu: 100m
@@ -35,7 +28,6 @@ resources:
   limits:
     cpu: 500m
     memory: 512Mi
-
 # Config Server uses /actuator/health for all three probes (spec: Health Probes).
 probes:
   startup:
@@ -44,6 +36,5 @@ probes:
     path: /actuator/health
   liveness:
     path: /actuator/health
-
 # Starts first: no init containers.
 initContainers: []

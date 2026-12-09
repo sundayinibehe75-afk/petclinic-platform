@@ -7,27 +7,20 @@
 # Spec: docs/technical-spec.md#helm-charts
 name: api-gateway
 component: frontend
-
 # Image: {image.registry from env file}/api-gateway:{tag}
 image:
   name: api-gateway
-  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
-
+  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8080
 service:
   port: 8080
-
 springProfiles: "docker"
-
 # ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
 configData:
   CONFIG_SERVER_URL: "http://config-server:8888"
   DISCOVERY_SERVER_URL: "http://discovery-server:8761/eureka/"
-
 secrets: []
-
 env: []
-
 resources:
   requests:
     cpu: 200m
@@ -35,7 +28,6 @@ resources:
   limits:
     cpu: 1000m
     memory: 512Mi
-
 probes:
   startup:
     path: /actuator/health
@@ -43,7 +35,6 @@ probes:
     path: /actuator/health/readiness
   liveness:
     path: /actuator/health/liveness
-
 # Startup order: wait until these answer before starting.
 initContainers:
   - name: wait-for-config-server

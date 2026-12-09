@@ -7,30 +7,23 @@
 # Spec: docs/technical-spec.md#helm-charts
 name: genai-service
 component: backend
-
 # Image: {image.registry from env file}/genai-service:{tag}
 image:
   name: genai-service
-  tag: "37ca5c6"   # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
-
+  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8084
 service:
   port: 8084
-
 springProfiles: "docker,production"
-
 # ConfigMap -> envFrom. Values are rendered with tpl (see templates/configmap.yaml).
 configData:
   CONFIG_SERVER_URL: "http://config-server:8888"
-
 # From the openai-api-key Secret (ExternalSecret k8s/base/external-secrets/openai-api-key.yaml, PETPLAT-36)
 secrets:
   - name: OPENAI_API_KEY
     secretName: openai-api-key
     key: OPENAI_API_KEY
-
 env: []
-
 resources:
   requests:
     cpu: 100m
@@ -38,7 +31,6 @@ resources:
   limits:
     cpu: 500m
     memory: 512Mi
-
 probes:
   startup:
     path: /actuator/health
@@ -46,7 +38,6 @@ probes:
     path: /actuator/health/readiness
   liveness:
     path: /actuator/health/liveness
-
 # Startup order: wait until these answer before starting.
 initContainers:
   - name: wait-for-config-server
