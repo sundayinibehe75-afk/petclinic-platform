@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-09
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -254,8 +254,8 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
 |------|-------|
 | OIDC provider | `token.actions.githubusercontent.com`, audience `sts.amazonaws.com` |
 | IAM role | `petclinic-github-actions-role` |
-| Trust | `sts:AssumeRoleWithWebIdentity`, `sub` = `repo:{owner}/spring-petclinic-microservices:ref:refs/heads/main` (variable `github_app_repository` in `terraform/environments/dev/variables.tf`) |
-| Permissions | `ecr:GetAuthorizationToken` (AWS only accepts `Resource "*"` for it), plus `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` on the 8 `petclinic-dev/*` repositories |
+| Trust | `sts:AssumeRoleWithWebIdentity`, `sub` = `{prefix}:ref:refs/heads/main` (StringEquals, no wildcards). `{prefix}` is variable `github_app_sub_prefix` in `terraform/environments/dev/variables.tf`. Newer repos use the immutable-ID format `repo:{owner}@{owner_id}/spring-petclinic-microservices@{repo_id}`; older repos use `repo:{owner}/spring-petclinic-microservices` |
+| Permissions | `ecr:GetAuthorizationToken` (AWS only accepts `Resource "*"` for it), plus `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` on the 8 `petclinic-dev/*` repositories. `ecr:BatchGetImage` is needed for Docker's manifest check (`HEAD /v2/{repo}/manifests/{digest}`) during push; without it the push fails with 403 Forbidden |
 
 ### Procedure: Configure OIDC federation for GitHub Actions
 
@@ -268,6 +268,20 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
    ```bash
    git -C ../spring-petclinic-microservices remote get-url origin
    ```
+   Then set `github_app_sub_prefix` to the exact `sub` prefix GitHub sends for that repo. Newer repos send the immutable-ID format `repo:{owner}@{owner_id}/{repo}@{repo_id}`, so a trust policy built from `{owner}/{repo}` alone fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Look it up in this order and do not guess the IDs:
+   - The repo's OIDC subject settings (`use_immutable_subject`, `sub_claim_prefix`):
+     ```bash
+     gh api /repos/{owner}/spring-petclinic-microservices/actions/oidc/customization/sub
+     ```
+   - The `sub` of a failed (`AccessDenied`) role assumption in CloudTrail. Run the workflow once, then read `userIdentity.userName`. This is the value GitHub really sent:
+     ```bash
+     aws cloudtrail lookup-events --region eu-central-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 20 --query "Events[].CloudTrailEvent" --output text | grep -o '"userName":"repo:[^"]*"'
+     ```
+   - The owner and repo IDs from the public GitHub API (`.id` in each response; unauthenticated calls are rate-limited):
+     ```bash
+     curl -s https://api.github.com/users/{owner}
+     curl -s https://api.github.com/repos/{owner}/spring-petclinic-microservices
+     ```
 2. Plan and apply dev. The plan should add `aws_iam_openid_connect_provider.github`, `aws_iam_role.github_actions` and `aws_iam_role_policy.ecr_push` under `module.github_oidc`:
    ```bash
    (cd terraform/environments/dev && terraform plan -out plan.out)
@@ -302,7 +316,7 @@ GitHub Actions in the application repo fork gets short-lived AWS credentials thr
    ```
 
 **Verify:**
-- The trust policy shows the app repo and `refs/heads/main`, and the action is `sts:AssumeRoleWithWebIdentity`:
+- The trust policy `sub` is exactly `{prefix}:ref:refs/heads/main` (same as the CloudTrail value), and the action is `sts:AssumeRoleWithWebIdentity`:
   ```bash
   aws iam get-role --role-name petclinic-github-actions-role --query Role.AssumeRolePolicyDocument
   ```

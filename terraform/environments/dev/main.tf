@@ -106,6 +106,7 @@ module "github_oidc" {
   project             = var.project
   environment         = var.environment
   github_repository   = var.github_app_repository
+  github_sub_prefix   = var.github_app_sub_prefix
   github_branch       = "main"
   ecr_repository_arns = values(module.ecr.repository_arns)
 }

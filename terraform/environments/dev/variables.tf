@@ -206,3 +206,9 @@ variable "github_app_repository" {
   type        = string
   default     = "sundayinibehe75-afk/spring-petclinic-microservices"
 }
+
+variable "github_app_sub_prefix" {
+  description = "OIDC sub prefix of the application repo (immutable-ID format, taken from the failed AssumeRoleWithWebIdentity event in CloudTrail)"
+  type        = string
+  default     = "repo:sundayinibehe75-afk@221681591/spring-petclinic-microservices@1402786241"
+}

@@ -33,6 +33,16 @@ variable "github_repository" {
   }
 }
 
+variable "github_sub_prefix" {
+  description = "Exact OIDC sub prefix GitHub sends for github_repository. Newer repos use the immutable-ID format repo:{owner}@{owner_id}/{repo}@{repo_id} (see docs/runbook.md)"
+  type        = string
+
+  validation {
+    condition     = startswith(var.github_sub_prefix, "repo:") && !strcontains(var.github_sub_prefix, "*")
+    error_message = "github_sub_prefix must start with \"repo:\" and contain no wildcards."
+  }
+}
+
 variable "github_branch" {
   description = "Only workflows running on this branch may assume the role"
   type        = string
