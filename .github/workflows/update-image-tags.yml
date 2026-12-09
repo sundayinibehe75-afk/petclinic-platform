@@ -1,17 +1,14 @@
-# Update image tags (PETPLAT-50, PETPLAT-87)
+# Update image tags (PETPLAT-50, PETPLAT-53, PETPLAT-87)
 #
 # GitOps CI step: the app repo's build-push.yml pushes images to ECR, then
 # sends a repository_dispatch event (type app-image-built) to this repo with:
 #   client_payload.sha      -> 7-char commit SHA (the ECR image tag)
 #   client_payload.services -> space-separated list of services that were built,
 #                              e.g. "customers-service vets-service"
-# This workflow sets image.tag in helm-values/{service}.yaml for those services
-# only, then commits and pushes. ArgoCD sees the commit and deploys
-# (dev: auto-sync, prod: manual sync).
-#
-# Mechanism (PETPLAT-87): yq edits the YAML in place (`yq -i '.image.tag = ...'`).
-# yq understands YAML structure, so it changes only image.tag and keeps
-# comments, unlike a sed regex.
+# This workflow passes the payload to the reusable workflow
+# reusable-update-tags.yml (PETPLAT-53), which sets image.tag in
+# helm-values/{service}.yaml for those services only, then commits and pushes.
+# ArgoCD sees the commit and deploys (dev: auto-sync, prod: manual sync).
 #
 # No kubectl, helm or AWS credentials here: CI never deploys.
 # Spec: docs/technical-spec.md#update-image-tags-steps-update-image-tagsyml
@@ -28,35 +25,8 @@ permissions:
 jobs:
   update-tags:
     name: update-tags
-    runs-on: ubuntu-latest
-    env:
-      # Payload goes through env vars, never straight into the script,
-      # so it can't inject shell commands.
-      SHA: ${{ github.event.client_payload.sha }}
-      SERVICES: ${{ github.event.client_payload.services }}
-
-    steps:
-      - name: Checkout platform repo
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Update image.tag with yq
-        run: |
-          set -euo pipefail
-          # yq (mikefarah) is preinstalled on GitHub's ubuntu runners.
-          yq --version
-          for service in ${SERVICES}; do
-            yq -i ".image.tag = \"${SHA}\"" "helm-values/${service}.yaml"
-            echo "${service}: image.tag = $(yq '.image.tag' "helm-values/${service}.yaml")"
-          done
-          git diff --stat
-
-      - name: Commit and push
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add helm-values/
-          git commit -m "ci: update image tags to ${SHA} (${SERVICES})"
-          git push origin HEAD:main
+    uses: ./.github/workflows/reusable-update-tags.yml
+    with:
+      # Passed as inputs (not shell); the reusable workflow puts them in env vars.
+      sha: ${{ github.event.client_payload.sha }}
+      services: ${{ github.event.client_payload.services }}
