@@ -1,0 +1,8 @@
+# Namespace for ArgoCD (PETPLAT-112). Apply this BEFORE install.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/name: argocd
+    app.kubernetes.io/part-of: argocd

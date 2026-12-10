@@ -1,0 +1,30 @@
+# ArgoCD RBAC policy (PETPLAT-115).
+# install.yaml ships an empty argocd-rbac-cm; apply this file AFTER install.yaml so it wins.
+#
+# Roles:
+#   role:admin     - built-in ArgoCD role: full access to all apps and settings.
+#   role:developer - view all apps, sync only *-dev apps. No prod sync.
+#
+# Object format for applications is <project>/<app-name>; all apps use project "default".
+# policy.default is left unset, so users with no role binding see nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-rbac-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  policy.matchMode: glob
+  policy.csv: |
+    # Developer: read-only view of every application
+    p, role:developer, applications, get, */*, allow
+    # Developer: sync dev applications only (names end in -dev)
+    p, role:developer, applications, sync, default/*-dev, allow
+
+    # Bind the local admin account to the built-in admin role
+    g, admin, role:admin
+
+    # Developer users/groups are bound here once they exist, e.g.:
+    # g, <user-or-sso-group>, role:developer
