@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-09
+**Last Updated:** 2026-12-11
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -15,6 +15,12 @@
 - [CI: Configure OIDC federation for GitHub Actions](#procedure-configure-oidc-federation-for-github-actions) (PETPLAT-52)
 - [CI: Review Trivy scan results](#procedure-review-trivy-scan-results) (PETPLAT-105)
 - [CI: Accept a CVE in the Trivy allowlist](#procedure-accept-a-cve-in-the-trivy-allowlist) (PETPLAT-105)
+- [ArgoCD: Install ArgoCD](#procedure-install-argocd) (PETPLAT-112, 113, 114)
+- [ArgoCD: Open the UI and change the admin password](#procedure-open-the-ui-and-change-the-admin-password) (PETPLAT-112, 115)
+- [ArgoCD: Install the CLI and log in](#procedure-install-the-argocd-cli-and-log-in) (PETPLAT-112)
+- [ArgoCD: Roles (RBAC)](#argocd-roles-rbac) (PETPLAT-115)
+- [ArgoCD: Roll back a service](#procedure-roll-back-a-service-with-argocd) (PETPLAT-116)
+- [ArgoCD: Deployment time and open items](#argocd-deployment-time-and-open-items) (PETPLAT-116)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -403,3 +409,204 @@ Both files are uploaded as the artifact `trivy-results-{service}-{sha}` (kept 30
 
 **Rollback:**
 - Delete the line (and its comment) from `.trivyignore`, commit and push. The next build blocks on the CVE again.
+
+---
+
+## ArgoCD (GitOps)
+
+ArgoCD **v3.6.6** runs in the `argocd` namespace and deploys the Helm chart from the `main` branch of this repository. There is one Application per service per environment (16 total). The repository is public, so ArgoCD needs no Git credential.
+
+| Environment | Applications | Sync | Current state |
+|-------------|--------------|------|---------------|
+| Dev | `{service}-dev` | Automatic (prune + self-heal) | Synced / Healthy |
+| Prod | `{service}-prod` | Manual | OutOfSync / Missing. **Do not sync** until prod infrastructure exists |
+
+### Procedure: Install ArgoCD
+
+**When:** First setup of a cluster, or after the cluster was recreated
+**Who:** A cluster admin (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster))
+**Time:** 15 minutes
+
+**Before you start:** the `petclinic-dev` namespace exists, both ExternalSecrets show `SecretSynced` (see [Install the External Secrets Operator](#procedure-install-the-external-secrets-operator)), and the images are in ECR. ArgoCD adds about 7 pods, so dev uses 4 nodes (`eks_node_desired_size = 4`).
+
+**Steps:**
+1. Create the namespace first, then install ArgoCD. `--server-side` is needed because some CRDs are too large for a client-side apply:
+   ```bash
+   kubectl apply -f k8s/argocd/install/namespace.yaml
+   kubectl apply -n argocd --server-side -f k8s/argocd/install/install.yaml
+   kubectl rollout status deployment -n argocd --timeout=5m
+   kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=5m
+   ```
+2. Apply the RBAC policy **after** `install.yaml`, which ships an empty `argocd-rbac-cm`:
+   ```bash
+   kubectl apply -f k8s/argocd/argocd-rbac-cm.yaml
+   ```
+3. Apply the dev Applications in startup order. Wait until each of the first two is `Healthy` before going on:
+   ```bash
+   kubectl apply -f k8s/argocd/applications/dev/config-server.yaml
+   kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/config-server-dev -n argocd --timeout=5m
+   kubectl apply -f k8s/argocd/applications/dev/discovery-server.yaml
+   kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/discovery-server-dev -n argocd --timeout=5m
+   kubectl apply -f k8s/argocd/applications/dev/
+   ```
+4. Apply the prod Applications. They have no automatic sync, so this deploys nothing:
+   ```bash
+   kubectl apply -f k8s/argocd/applications/prod/
+   ```
+
+**Verify:**
+- `kubectl get pods -n argocd` shows all 7 pods `Running`.
+- `kubectl get applications -n argocd` shows the 8 dev apps `Synced` / `Healthy` and the 8 prod apps `OutOfSync` / `Missing`.
+
+**Rollback:**
+- Remove one app from ArgoCD: `kubectl delete application {service}-{env} -n argocd`. The service keeps running, because the Applications have no deletion finalizer.
+
+### Procedure: Open the UI and change the admin password
+
+**When:** Right after installing ArgoCD, or to reset a lost admin password
+**Who:** A cluster admin, with the [ArgoCD CLI](#procedure-install-the-argocd-cli-and-log-in) installed
+**Time:** 10 minutes
+
+Never write the password or its hash in a file, a ticket or Git. Run these steps in Git Bash.
+
+**Steps:**
+1. Start the port-forward and leave it running in its own terminal:
+   ```bash
+   kubectl port-forward svc/argocd-server -n argocd 8443:443
+   ```
+2. First login only: read the initial password (this prints it on your screen). Open `https://localhost:8443`, accept the self-signed certificate warning, and log in as `admin`:
+   ```bash
+   kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath='{.data.password}' | base64 -d; echo
+   ```
+3. Type the new password at a hidden prompt and turn it into a bcrypt hash. Nothing lands in the shell history:
+   ```bash
+   read -rs -p 'New ArgoCD password: ' PW; echo
+   HASH=$(printf '%s\n' "$PW" | argocd account bcrypt 2>/dev/null | grep -o '\$2[aby]\$.*'); unset PW
+   [ ${#HASH} -eq 60 ] && echo "hash OK" || echo "hash FAILED: stop here"
+   ```
+4. Save the hash as `admin.password` in `argocd-secret`, then restart the server:
+   ```bash
+   kubectl -n argocd patch secret argocd-secret -p "{\"stringData\":{\"admin.password\":\"$HASH\",\"admin.passwordMtime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}"
+   unset HASH
+   kubectl -n argocd rollout restart deployment/argocd-server
+   kubectl -n argocd rollout status deployment/argocd-server --timeout=3m
+   ```
+5. The restart ends the port-forward. Start it again (step 1) and log in with the new password.
+6. Once the new password works, delete the initial secret:
+   ```bash
+   kubectl -n argocd delete secret argocd-initial-admin-secret
+   ```
+
+**Verify:**
+- Login as `admin` works with the new password and fails with the old one.
+- `kubectl get secret argocd-initial-admin-secret -n argocd` returns `NotFound`.
+
+**Rollback:**
+- Repeat steps 3–5 to set another password. Cluster admin access is enough; the old password is not needed.
+
+### Procedure: Install the ArgoCD CLI and log in
+
+**When:** First time using the CLI on a Windows machine, or after an ArgoCD upgrade
+**Who:** Anyone with an ArgoCD login and kubectl access
+**Time:** 5 minutes
+
+**Steps:**
+1. In Git Bash, download the CLI that matches the server version into `~/bin`:
+   ```bash
+   mkdir -p ~/bin
+   curl -fsSL -o ~/bin/argocd.exe https://github.com/argoproj/argo-cd/releases/download/v3.6.6/argocd-windows-amd64.exe
+   ```
+2. Compare the checksum. Both commands must print the same value:
+   ```bash
+   sha256sum ~/bin/argocd.exe
+   curl -fsSL https://github.com/argoproj/argo-cd/releases/download/v3.6.6/cli_checksums.txt | grep windows-amd64
+   ```
+3. With the port-forward running, log in. The CLI asks for the password; don't pass it with `--password`:
+   ```bash
+   argocd login localhost:8443 --username admin --insecure
+   ```
+   `--insecure` accepts the self-signed certificate. Use it only through the port-forward.
+
+**Verify:**
+- `argocd version` shows `v3.6.6` for both the client and the server.
+- `argocd app list` lists the 16 applications.
+
+**Rollback:**
+- `argocd logout localhost:8443`, then delete `~/bin/argocd.exe`.
+
+### ArgoCD roles (RBAC)
+
+Roles are defined in `k8s/argocd/argocd-rbac-cm.yaml`. Apply the file again after any change.
+
+| Role | Who has it | View apps | Sync dev | Sync prod | Change settings |
+|------|------------|-----------|----------|-----------|-----------------|
+| `role:admin` (built in) | Local `admin` account | Yes | Yes | Yes | Yes |
+| `role:developer` | Nobody yet | Yes | Yes | **No** | No |
+
+`policy.default` is not set, so a user without a role sees no applications. To give someone the developer role, add `g, {user-or-group}, role:developer` to `policy.csv`.
+
+Check the policy (a warning about `role:admin` not being found is harmless, because that role is built in):
+
+```bash
+argocd admin settings rbac can role:developer sync applications default/vets-service-dev --namespace argocd    # Yes
+argocd admin settings rbac can role:developer sync applications default/vets-service-prod --namespace argocd   # No
+```
+
+**SSO is not configured.** Login through GitHub (using Dex, which ships with ArgoCD) is an optional future enhancement. GitHub teams could then be bound to `role:developer`.
+
+### Procedure: Roll back a service with ArgoCD
+
+**When:** A service is unhealthy after a new image tag was deployed to dev
+**Who:** Anyone with push access to this repository
+**Time:** 5–10 minutes
+
+Git decides which image runs, so roll back in Git. For other methods (ArgoCD history, emergency `kubectl`), see [rollback-runbook.md](rollback-runbook.md).
+
+**Steps:**
+1. Update your clone and find the last good tag:
+   ```bash
+   git pull origin main
+   git log -p --oneline -5 -- helm-values/{service}.yaml
+   ```
+2. Check that the old image is still in ECR (the lifecycle policy keeps only the newest images):
+   ```bash
+   aws ecr describe-images --region eu-central-1 --repository-name petclinic-dev/{service} --image-ids imageTag={old-sha} --query 'imageDetails[0].imageTags'
+   ```
+3. Put the old tag back, using **one** of these:
+   - **One service:** set `image.tag` in `helm-values/{service}.yaml` to the old SHA, then commit:
+     ```bash
+     git add helm-values/{service}.yaml
+     git commit -m "Roll back {service} to {old-sha}"
+     ```
+   - **Everything in the bot's commit:** revert it. This rolls back every service that commit changed:
+     ```bash
+     git revert --no-edit {commit}
+     ```
+4. Push. ArgoCD deploys the old image to dev at its next Git check:
+   ```bash
+   git push origin main
+   ```
+
+**Verify:**
+- `kubectl get application {service}-dev -n argocd` shows `Synced` / `Healthy`.
+- The deployment uses the old tag:
+  ```bash
+  kubectl get deployment {service} -n petclinic-dev -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+  ```
+
+**Rollback:**
+- Put the newer tag back the same way and push.
+
+**Tested:** 2026-12-11 on `vets-service` in dev, `9542494` -> `6eac0e4` (commits `a22d40a` and `8fa64f0`).
+
+### ArgoCD: deployment time and open items
+
+| Measurement (dev) | Result | Target |
+|-------------------|--------|--------|
+| Git push to new pod running | About 3–5 minutes | < 10 minutes: **met** |
+
+This was measured by hand. Most of it is waiting: by default ArgoCD checks Git about every 3 minutes. It does not include the CI build time before the tag commit.
+
+**Not yet verified** (no prod infrastructure yet):
+- Manual sync of a prod application (PETPLAT-114).
+- The full prod loop: tag change -> `OutOfSync` -> manual sync -> new version running (PETPLAT-116).
