@@ -1,0 +1,26 @@
+# Namespaces for the observability stack (E-11).
+#   monitoring: Prometheus, Alertmanager, Grafana, Loki, FluentBit (PETPLAT-55, 56, 59, 103)
+#   tracing:    Zipkin (PETPLAT-60)
+# No Pod Security Admission labels: the spec sets PSA only for petclinic-{env},
+# and FluentBit needs a hostPath mount of /var/log, which 'baseline' forbids
+# (approved 2026-12-11).
+# Spec: docs/technical-spec.md#observability
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/name: monitoring
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tracing
+  labels:
+    app.kubernetes.io/name: tracing
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure

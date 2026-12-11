@@ -1,0 +1,163 @@
+# Alertmanager (PETPLAT-103) in the monitoring namespace.
+# Receives alerts from Prometheus (prometheus.yaml) and the Loki ruler (loki.yaml).
+#   Channel: Slack. The webhook URL is read from the Secret 'alertmanager-slack'
+#            (key slack-webhook-url), created by hand, never in Git:
+#              kubectl create secret generic alertmanager-slack -n monitoring \
+#                --from-literal=slack-webhook-url='<SLACK_WEBHOOK_URL>'
+#            Exception to .claude/rules/kubernetes.md ("mount secrets as env vars"):
+#            the Secret is mounted as a file and read via api_url_file, because
+#            Alertmanager config cannot read env vars (approved 2026-12-11).
+#   Routing: critical -> immediate (no grouping, no wait)
+#            warning  -> batched (5m group interval)
+#   Inhibition: a critical alert mutes warnings for the same job/namespace
+#            (e.g. ServiceDown mutes HighErrorRate/HighLatency of that service).
+#   Maintenance windows: create a silence in the UI or with amtool, e.g.
+#     kubectl exec -n monitoring deploy/alertmanager -- amtool silence add \
+#       --alertmanager.url=http://localhost:9093 --duration=2h \
+#       --comment="maintenance" --author="on-call" namespace=~"petclinic-dev"
+#   Storage: emptyDir (spec sets no volume); silences are lost if the pod restarts.
+# UI: kubectl port-forward -n monitoring svc/alertmanager 9093:9093
+# Spec: docs/technical-spec.md#alertmanager
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+data:
+  alertmanager.yml: |
+    route:
+      receiver: slack
+      group_by: ["alertname", "job", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: slack
+          matchers: ['severity="critical"']
+          group_by: ["..."] # every alert in its own group: sent at once
+          group_wait: 0s
+          repeat_interval: 1h
+        - receiver: slack
+          matchers: ['severity="warning"']
+          group_wait: 30s
+          group_interval: 5m
+
+    inhibit_rules:
+      - source_matchers: ['severity="critical"']
+        target_matchers: ['severity="warning"']
+        equal: ["job", "namespace"]
+
+    receivers:
+      - name: slack
+        slack_configs:
+          - api_url_file: /etc/alertmanager/secrets/slack-webhook-url
+            send_resolved: true
+            title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})'
+            text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alertmanager
+        app.kubernetes.io/part-of: petclinic
+        app.kubernetes.io/managed-by: kubectl
+        app.kubernetes.io/component: infrastructure
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.33.1
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+          ports:
+            - name: http
+              containerPort: 9093
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: false
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager/alertmanager.yml
+              subPath: alertmanager.yml
+            - name: slack
+              mountPath: /etc/alertmanager/secrets
+              readOnly: true
+            - name: data
+              mountPath: /alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+        - name: slack
+          secret:
+            secretName: alertmanager-slack
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: alertmanager
+  ports:
+    - name: http
+      port: 9093
+      targetPort: http

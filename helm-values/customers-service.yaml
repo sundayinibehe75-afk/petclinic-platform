@@ -19,6 +19,11 @@ springProfiles: "docker,mysql"
 configData:
   CONFIG_SERVER_URL: "http://config-server:8888"
   SPRING_DATASOURCE_URL: "{{ .Values.database.jdbcUrl }}" # database.jdbcUrl is set in helm-values/{env}.yaml
+  # Observability (E-11): traces to Zipkin (PETPLAT-60), 100% sampling (approved 2026-12-11),
+  # and http.server.requests histogram buckets for p95/p99 + HighLatency (PETPLAT-57/58).
+  MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT: "http://zipkin.tracing:9411/api/v2/spans"
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+  MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS: "true"
 # From the rds-credentials Secret (ExternalSecret k8s/base/external-secrets/rds-credentials.yaml, PETPLAT-35)
 secrets:
   - name: SPRING_DATASOURCE_USERNAME

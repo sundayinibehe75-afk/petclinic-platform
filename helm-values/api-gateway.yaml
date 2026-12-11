@@ -19,6 +19,11 @@ springProfiles: "docker"
 configData:
   CONFIG_SERVER_URL: "http://config-server:8888"
   DISCOVERY_SERVER_URL: "http://discovery-server:8761/eureka/"
+  # Observability (E-11): traces to Zipkin (PETPLAT-60), 100% sampling (approved 2026-12-11),
+  # and http.server.requests histogram buckets for p95/p99 + HighLatency (PETPLAT-57/58).
+  MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT: "http://zipkin.tracing:9411/api/v2/spans"
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+  MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS: "true"
 secrets: []
 env: []
 resources:
