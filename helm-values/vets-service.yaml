@@ -23,7 +23,9 @@ configData:
   # and http.server.requests histogram buckets for p95/p99 + HighLatency (PETPLAT-57/58).
   MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT: "http://zipkin.tracing:9411/api/v2/spans"
   MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
-  MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS: "true"
+  # Histogram via SPRING_APPLICATION_JSON: the property key percentiles-histogram has a dash,
+  # which an env var name cannot express (the env var broke startup with a double[] bind error).
+  SPRING_APPLICATION_JSON: '{"management":{"metrics":{"distribution":{"percentiles-histogram":{"http.server.requests":true}}}}}'
 # From the rds-credentials Secret (ExternalSecret k8s/base/external-secrets/rds-credentials.yaml, PETPLAT-35)
 secrets:
   - name: SPRING_DATASOURCE_USERNAME
