@@ -1,11 +1,18 @@
 # Prometheus (PETPLAT-55) in the monitoring namespace, dev values.
-#   Scrape + evaluation interval 15s, 8 static targets on /actuator/prometheus,
+#   Scrape + evaluation interval 15s, 5 static targets on /actuator/prometheus,
 #   retention 7d (flag --storage.tsdb.retention.time, prod: 15d),
 #   PersistentVolume 10Gi EBS gp2 (prod: 50Gi).
 # Sends alerts to Alertmanager (PETPLAT-103) and loads the alert rules
 # ConfigMap prometheus-alert-rules from alerting-rules.yaml (PETPLAT-58).
 # UI: kubectl port-forward -n monitoring svc/prometheus 9090:9090
 # Spec: docs/technical-spec.md#prometheus
+#
+# DEVIATION from the PETPLAT-55/57 AC and the spec "Scrape Targets" table (8 targets):
+#   only 5 targets are scraped: api-gateway, customers-service, visits-service,
+#   vets-service, genai-service. config-server, discovery-server and admin-server
+#   do not include micrometer-registry-prometheus in their pom.xml, so their
+#   /actuator/prometheus returns 404 and ServiceDown would fire permanently.
+#   Necessary deviation, approved 2026-12-12. Their Grafana dashboards are removed too.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -42,16 +49,9 @@ data:
     rule_files:
       - /etc/prometheus/rules/*.yaml
 
-    # Scrape targets: spec table "Scrape Targets", {env} = dev.
+    # Scrape targets: spec table "Scrape Targets", {env} = dev, minus config-server,
+    # discovery-server and admin-server (no Prometheus registry, see header).
     scrape_configs:
-      - job_name: config-server
-        metrics_path: /actuator/prometheus
-        static_configs:
-          - targets: ["config-server.petclinic-dev:8888"]
-      - job_name: discovery-server
-        metrics_path: /actuator/prometheus
-        static_configs:
-          - targets: ["discovery-server.petclinic-dev:8761"]
       - job_name: api-gateway
         metrics_path: /actuator/prometheus
         static_configs:
@@ -72,10 +72,6 @@ data:
         metrics_path: /actuator/prometheus
         static_configs:
           - targets: ["genai-service.petclinic-dev:8084"]
-      - job_name: admin-server
-        metrics_path: /actuator/prometheus
-        static_configs:
-          - targets: ["admin-server.petclinic-dev:9090"]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

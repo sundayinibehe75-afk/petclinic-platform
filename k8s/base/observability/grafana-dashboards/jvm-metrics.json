@@ -18,18 +18,35 @@
       {
         "name": "job",
         "label": "Service",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "query": {
-          "refId": "PrometheusVariableQueryEditor-VariableQuery",
-          "query": "label_values(jvm_memory_used_bytes, job)",
-          "qryType": 1
-        },
-        "definition": "label_values(jvm_memory_used_bytes, job)",
-        "refresh": 2,
+        "type": "custom",
+        "query": "api-gateway,customers-service,visits-service,vets-service,genai-service",
+        "options": [
+          {
+            "text": "api-gateway",
+            "value": "api-gateway",
+            "selected": false
+          },
+          {
+            "text": "customers-service",
+            "value": "customers-service",
+            "selected": false
+          },
+          {
+            "text": "visits-service",
+            "value": "visits-service",
+            "selected": false
+          },
+          {
+            "text": "vets-service",
+            "value": "vets-service",
+            "selected": false
+          },
+          {
+            "text": "genai-service",
+            "value": "genai-service",
+            "selected": false
+          }
+        ],
         "multi": true,
         "includeAll": true,
         "current": {
@@ -40,8 +57,7 @@
           "value": [
             "$__all"
           ]
-        },
-        "sort": 1
+        }
       }
     ]
   },

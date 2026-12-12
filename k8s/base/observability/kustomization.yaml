@@ -5,6 +5,7 @@
 # No `namespace:` here: resources live in two namespaces (monitoring, tracing).
 # The configMapGenerator turns grafana-dashboards/*.json into the ConfigMap
 # 'grafana-dashboards' that Grafana provisions from (PETPLAT-57, approved 2026-12-11).
+# Per-service dashboards only for the 5 scraped services (deviation, see prometheus.yaml).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -31,12 +32,9 @@ configMapGenerator:
     namespace: monitoring
     files:
       - grafana-dashboards/service-overview.json
-      - grafana-dashboards/config-server.json
-      - grafana-dashboards/discovery-server.json
       - grafana-dashboards/api-gateway.json
       - grafana-dashboards/customers-service.json
       - grafana-dashboards/visits-service.json
       - grafana-dashboards/vets-service.json
       - grafana-dashboards/genai-service.json
-      - grafana-dashboards/admin-server.json
       - grafana-dashboards/jvm-metrics.json
