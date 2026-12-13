@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-12
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -21,6 +21,7 @@
 - [ArgoCD: Roles (RBAC)](#argocd-roles-rbac) (PETPLAT-115)
 - [ArgoCD: Roll back a service](#procedure-roll-back-a-service-with-argocd) (PETPLAT-116)
 - [ArgoCD: Deployment time and open items](#argocd-deployment-time-and-open-items) (PETPLAT-116)
+- [Observability: Epic 11 notes (dev node count)](#observability-epic-11-notes) (PETPLAT-55..60, 103)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -610,3 +611,29 @@ This was measured by hand. Most of it is waiting: by default ArgoCD checks Git a
 **Not yet verified** (no prod infrastructure yet):
 - Manual sync of a prod application (PETPLAT-114).
 - The full prod loop: tag change -> `OutOfSync` -> manual sync -> new version running (PETPLAT-116).
+
+## Observability (Epic 11)
+
+### Observability: Epic 11 notes
+
+**Dev needs 5 worker nodes with the observability stack.** This is a deviation from the spec (`docs/technical-spec.md`, EKS node group: max size 4).
+
+| Setting (dev) | Spec | Dev now |
+|---------------|------|---------|
+| `eks_node_desired_size` | 2 | 5 |
+| `eks_node_max_size` | 4 | 5 |
+
+**Reason:** Too many pods: zipkin Pending on 4 nodes. With the 8 services, the platform add-ons and the observability stack applied, `kubectl describe pod -n tracing -l app.kubernetes.io/name=zipkin` showed `0/4 nodes are available: 4 Too many pods`. Each t4g.small node has a small max-pods limit, so 4 nodes ran out of pod slots.
+
+The values are set in the local, gitignored `terraform/environments/dev/terraform.tfvars` and applied with a targeted plan:
+
+```bash
+(cd terraform/environments/dev && TF_VAR_openai_api_key="$(aws secretsmanager get-secret-value --region eu-central-1 --secret-id petclinic/dev/openai-api-key --query SecretString --output text)" terraform plan -target=module.eks -out plan.out)
+(cd terraform/environments/dev && terraform apply plan.out)
+```
+
+Expected plan: `0 to add, 1 to change, 0 to destroy` (node group `scaling_config` updated in place).
+
+**Verify:**
+- `kubectl get nodes` lists 5 nodes `Ready`.
+- `kubectl get pods -n tracing` shows the zipkin pod `Running`.
