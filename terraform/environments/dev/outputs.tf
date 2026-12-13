@@ -181,3 +181,20 @@ output "github_oidc_provider_arn" {
   description = "ARN of the token.actions.githubusercontent.com OIDC provider"
   value       = module.github_oidc.oidc_provider_arn
 }
+
+# --- Karpenter (PETPLAT-73) — values for the Karpenter Helm install ---
+
+output "karpenter_role_arn" {
+  description = "Karpenter controller IRSA role ARN (eks.amazonaws.com/role-arn on kube-system/karpenter)"
+  value       = module.karpenter.karpenter_role_arn
+}
+
+output "karpenter_queue_name" {
+  description = "SQS interruption queue name (Karpenter settings.interruptionQueue)"
+  value       = module.karpenter.karpenter_queue_name
+}
+
+output "karpenter_instance_profile_name" {
+  description = "Instance profile for Karpenter-launched dev nodes (EC2NodeClass spec.instanceProfile)"
+  value       = module.karpenter.karpenter_instance_profile_name
+}

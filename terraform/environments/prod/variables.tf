@@ -177,3 +177,23 @@ variable "openai_api_key" {
   type        = string
   sensitive   = true
 }
+
+# --- Budget (PETPLAT-75) ------------------------------------------------------
+# Spec: docs/technical-spec.md#budget-alerts
+
+variable "budget_limit_amount" {
+  description = "Monthly budget limit in USD for the prod budget"
+  type        = string
+  default     = "100"
+}
+
+variable "budget_alert_thresholds" {
+  description = "Alert when ACTUAL spend exceeds these percentages of the monthly budget"
+  type        = list(number)
+  default     = [50, 80, 100]
+}
+
+variable "budget_alert_email" {
+  description = "E-mail address that receives the budget alerts. Set in terraform.tfvars (gitignored)"
+  type        = string
+}

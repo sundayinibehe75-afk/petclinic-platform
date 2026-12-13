@@ -147,3 +147,20 @@ output "eks_eso_role_arn" {
   description = "IRSA role ARN for the prod External Secrets Operator (eks.amazonaws.com/role-arn on external-secrets-sa)"
   value       = module.eks.eso_role_arn
 }
+
+# --- Karpenter (PETPLAT-73) — values for the Karpenter Helm install ---
+
+output "karpenter_role_arn" {
+  description = "Karpenter controller IRSA role ARN (eks.amazonaws.com/role-arn on kube-system/karpenter)"
+  value       = module.karpenter.karpenter_role_arn
+}
+
+output "karpenter_queue_name" {
+  description = "SQS interruption queue name (Karpenter settings.interruptionQueue)"
+  value       = module.karpenter.karpenter_queue_name
+}
+
+output "karpenter_instance_profile_name" {
+  description = "Instance profile for Karpenter-launched prod nodes (EC2NodeClass spec.instanceProfile)"
+  value       = module.karpenter.karpenter_instance_profile_name
+}

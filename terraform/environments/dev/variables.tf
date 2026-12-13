@@ -212,3 +212,23 @@ variable "github_app_sub_prefix" {
   type        = string
   default     = "repo:sundayinibehe75-afk@221681591/spring-petclinic-microservices@1402786241"
 }
+
+# --- Budget (PETPLAT-75) ------------------------------------------------------
+# Spec: docs/technical-spec.md#budget-alerts
+
+variable "budget_limit_amount" {
+  description = "Monthly budget limit in USD for the dev budget"
+  type        = string
+  default     = "100"
+}
+
+variable "budget_alert_thresholds" {
+  description = "Alert when ACTUAL spend exceeds these percentages of the monthly budget"
+  type        = list(number)
+  default     = [50, 80, 100]
+}
+
+variable "budget_alert_email" {
+  description = "E-mail address that receives the budget alerts. Set in terraform.tfvars (gitignored)"
+  type        = string
+}

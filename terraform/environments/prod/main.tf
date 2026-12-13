@@ -35,6 +35,22 @@ module "eks" {
   node_disk_size      = var.eks_node_disk_size
 }
 
+# Node autoscaling prerequisites: Karpenter controller IRSA role, node
+# instance profile (existing node role), SQS interruption queue and
+# EventBridge rules (PETPLAT-73). Karpenter itself is installed in-cluster.
+# Spec: docs/technical-spec.md#karpenter-node-autoscaling
+module "karpenter" {
+  source = "../../modules/karpenter"
+
+  project     = var.project
+  environment = var.environment
+
+  cluster_name      = module.eks.cluster_name
+  oidc_provider_arn = module.eks.oidc_provider_arn
+  oidc_provider_url = module.eks.oidc_provider_url
+  node_role_arn     = module.eks.node_role_arn
+}
+
 # Container registry: one private ECR repo per service under petclinic-prod/ (PETPLAT-19).
 # Spec: docs/technical-spec.md#ecr-container-registry
 module "ecr" {
@@ -81,4 +97,28 @@ module "secrets" {
   project        = var.project
   environment    = var.environment
   openai_api_key = var.openai_api_key
+}
+
+# Cost: monthly AWS Budget with e-mail alerts at 50/80/100% of ACTUAL spend
+# (PETPLAT-75). No cost filter: it tracks the whole account's spend (user
+# decision 2026-12-13). Separate from the manual "monthly-total" budget.
+# Spec: docs/technical-spec.md#budget-alerts
+resource "aws_budgets_budget" "monthly" {
+  name         = "${var.project}-${var.environment}-monthly-budget"
+  budget_type  = "COST"
+  limit_amount = var.budget_limit_amount
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  dynamic "notification" {
+    for_each = var.budget_alert_thresholds
+
+    content {
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = notification.value
+      threshold_type             = "PERCENTAGE"
+      notification_type          = "ACTUAL"
+      subscriber_email_addresses = [var.budget_alert_email]
+    }
+  }
 }
