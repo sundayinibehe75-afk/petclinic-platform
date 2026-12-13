@@ -1,0 +1,49 @@
+# Apply this file AFTER the Graviton free trial expires to enable Spot savings
+#
+# Karpenter NodePool "spot" for dev (PETPLAT-74).
+# Spec: docs/technical-spec.md#spot-instance-configuration-dev--optional
+#
+# Works next to the on-demand NodePool "default" (nodepool.yaml) and reuses its
+# EC2NodeClass "default" (arm64, t4g.small/t4g.medium, same subnets/SG/profile).
+# weight: Karpenter tries the highest-weight NodePool first. "default" has no
+# weight (= 0), so this pool wins; inside it Karpenter picks spot and falls
+# back to on-demand when no spot capacity is available.
+# Limits are per NodePool: both pools together can reach cpu 16 / 32Gi.
+# Spot interruptions arrive via the SQS queue petclinic-dev-karpenter-interruption
+# (settings.interruptionQueue), so Karpenter drains a node before it is reclaimed.
+#
+#   kubectl apply -f k8s/base/karpenter/nodepool-spot-dev.yaml
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spot
+  labels:
+    app.kubernetes.io/name: karpenter
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  weight: 10
+  template:
+    spec:
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["arm64"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot", "on-demand"]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["t4g.small", "t4g.medium"]
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+  limits:
+    cpu: "8"
+    memory: "16Gi"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 30s

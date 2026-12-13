@@ -1,0 +1,75 @@
+# Karpenter NodePool + EC2NodeClass "default" for dev (PETPLAT-73).
+# Spec: docs/technical-spec.md#karpenter-node-autoscaling
+# Apply AFTER the Karpenter Helm install (needs its CRDs) — see karpenter-install.yaml.
+#
+# Approved additions to the spec YAML (2026-12-13): rules-file labels on both
+# objects; EC2NodeClass spec.tags so Karpenter nodes carry the project tags.
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: default
+  labels:
+    app.kubernetes.io/name: karpenter
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  template:
+    spec:
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["arm64"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          # Graviton free trial active: on-demand only (t4g is free, spot saves
+          # nothing). After it expires, apply nodepool-spot-dev.yaml (PETPLAT-74).
+          values: ["on-demand"]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["t4g.small", "t4g.medium"]
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+  limits:
+    cpu: "8"
+    memory: "16Gi"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 30s
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+  labels:
+    app.kubernetes.io/name: karpenter
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: infrastructure
+spec:
+  amiSelectorTerms:
+    - alias: al2023@latest
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/petclinic-dev: "shared"
+  securityGroupSelectorTerms:
+    # Necessary deviation: the spec says Name "petclinic-dev-node-sg", but the
+    # vpc module tags the node SG Name=petclinic-dev-eks-node-sg (verified in
+    # AWS 2026-12-13: sg-09d0c4a00d3b155e6). The spec name matches no SG.
+    - tags:
+        Name: "petclinic-dev-eks-node-sg"
+  instanceProfile: "petclinic-dev-karpenter-node-profile"
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 20Gi
+        volumeType: gp3
+  # Required project tags on Karpenter-launched instances/volumes (CLAUDE.md);
+  # ManagedBy=karpenter because Terraform does not manage these instances.
+  tags:
+    Project: petclinic
+    Environment: dev
+    ManagedBy: karpenter

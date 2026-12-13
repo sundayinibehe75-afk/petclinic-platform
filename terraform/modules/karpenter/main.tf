@@ -282,6 +282,18 @@ data "aws_iam_policy_document" "karpenter" {
     }
   }
 
+  # --- IAM: list instance profiles under Karpenter's own path only ----------
+  # Necessary deviation from the spec's IAM list (only iam:PassRole), user
+  # approved 2026-12-13: Karpenter 1.15's instance-profile garbage collector
+  # calls ListInstanceProfiles on /karpenter/{region}/{cluster}/ and logs
+  # AccessDenied errors without it. Scoped to that path, not "*".
+  statement {
+    sid       = "AllowInstanceProfileListAction"
+    effect    = "Allow"
+    actions   = ["iam:ListInstanceProfiles"]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:instance-profile/karpenter/${local.region}/${var.cluster_name}/*"]
+  }
+
   # --- SSM: public AWS parameters (EKS AL2023 AMI IDs for al2023@latest) ------
   statement {
     sid       = "AllowSSMReadActions"

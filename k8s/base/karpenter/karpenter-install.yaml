@@ -1,0 +1,40 @@
+# Karpenter controller — Helm install (PETPLAT-73), dev.
+# Documentation only: this file contains no Kubernetes objects.
+# Spec: docs/technical-spec.md#karpenter-installation
+#
+# Version: chart 1.15.4 (app 1.15.4, released 2026-12-07).
+#   Karpenter compatibility matrix (https://karpenter.sh/docs/upgrading/compatibility/):
+#   Kubernetes 1.37 -> Karpenter 1.15.x. 1.0.x does NOT support 1.37.
+#   Use the newest 1.15 patch: https://github.com/aws/karpenter-provider-aws/releases
+#
+# Values come from Terraform (terraform/modules/karpenter), dev:
+#   (cd terraform/environments/dev && terraform output karpenter_role_arn)
+#     -> arn:aws:iam::787235390442:role/petclinic-dev-karpenter-role
+#   (cd terraform/environments/dev && terraform output karpenter_queue_name)
+#     -> petclinic-dev-karpenter-interruption
+#   Cluster name: petclinic-dev
+#
+# Release name MUST be "karpenter": the chart names its ServiceAccount after
+# the release, and the IRSA role only trusts system:serviceaccount:kube-system:karpenter.
+# The chart installs the NodePool/EC2NodeClass/NodeClaim CRDs (crds/ directory).
+#
+# Install:
+#
+#   helm upgrade --install karpenter oci://public.ecr.aws/karpenter/karpenter \
+#     --version 1.15.4 \
+#     --namespace kube-system \
+#     --set settings.clusterName=petclinic-dev \
+#     --set settings.interruptionQueue=petclinic-dev-karpenter-interruption \
+#     --set "serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::787235390442:role/petclinic-dev-karpenter-role" \
+#     --wait
+#
+# Then apply the node configuration (needs the CRDs from the chart):
+#
+#   kubectl apply -f k8s/base/karpenter/nodepool.yaml
+#
+# Verify:
+#
+#   kubectl get pods -n kube-system -l app.kubernetes.io/name=karpenter
+#   kubectl get sa karpenter -n kube-system -o jsonpath='{.metadata.annotations}'
+#   kubectl get ec2nodeclass default -o jsonpath='{.status.conditions}'
+#   kubectl logs -n kube-system -l app.kubernetes.io/name=karpenter --tail=50
