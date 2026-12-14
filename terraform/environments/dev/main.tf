@@ -27,6 +27,7 @@ module "eks" {
   node_sg_id    = module.vpc.eks_node_sg_id
 
   cluster_admin_principal_arns = var.eks_cluster_admin_principal_arns
+  public_access_cidrs          = var.eks_public_access_cidrs
 
   node_instance_types = var.eks_node_instance_types
   node_min_size       = var.eks_node_min_size

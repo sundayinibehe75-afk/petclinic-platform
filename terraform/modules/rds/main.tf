@@ -112,6 +112,8 @@ resource "aws_db_instance" "main" {
   #checkov:skip=CKV_AWS_353:Performance Insights not used on db.t4g.micro
   #checkov:skip=CKV_AWS_161:IAM DB auth not used; credentials come from Secrets Manager
   #checkov:skip=CKV_AWS_293:Deletion protection is variable-driven (spec: false)
+  #checkov:skip=CKV2_AWS_69:SSL available but not enforced per spec (technical-spec.md#encryption-matrix); traffic stays in the VPC, SG allows only EKS nodes
+  #checkov:skip=CKV_AWS_129:RDS log exports not in spec (parameter group lists only charset/collation); skipped for CloudWatch cost
   identifier = local.db_identifier
 
   engine         = "mysql"

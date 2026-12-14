@@ -58,6 +58,11 @@ variable "eks_cluster_admin_principal_arns" {
   type        = list(string)
 }
 
+variable "eks_public_access_cidrs" {
+  description = "CIDRs allowed to reach the dev EKS public API endpoint (admin IP as /32). No default: set in terraform.tfvars"
+  type        = list(string)
+}
+
 variable "eks_node_instance_types" {
   description = "Instance types for the dev node group (ARM/Graviton)"
   type        = list(string)

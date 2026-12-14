@@ -50,6 +50,18 @@ variable "node_sg_id" {
   type        = string
 }
 
+variable "public_access_cidrs" {
+  description = "CIDR blocks allowed to reach the public EKS API endpoint (admin IPs as /32). An empty list would mean 0.0.0.0/0 on AWS, so at least one is required"
+  type        = list(string)
+
+  validation {
+    condition = length(var.public_access_cidrs) > 0 && alltrue([
+      for c in var.public_access_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0"
+    ])
+    error_message = "public_access_cidrs must contain at least one valid CIDR and must not contain 0.0.0.0/0."
+  }
+}
+
 variable "cluster_log_types" {
   description = "Control plane log types sent to CloudWatch Logs"
   type        = list(string)

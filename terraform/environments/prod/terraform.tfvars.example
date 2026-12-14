@@ -17,3 +17,7 @@ eks_cluster_admin_principal_arns = [
   "arn:aws:iam::111122223333:user/your-cli-user",
   "arn:aws:iam::111122223333:role/managed/AccountFullAccessRole",
 ]
+
+# EKS API access — REPLACE with your public IP as /32 (curl https://checkip.amazonaws.com).
+# Must not be 0.0.0.0/0 (PETPLAT-66, CKV_AWS_38).
+eks_public_access_cidrs = ["203.0.113.10/32"]

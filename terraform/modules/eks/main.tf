@@ -66,6 +66,8 @@ resource "aws_eks_cluster" "main" {
   # with an AWS-owned key by default; a customer KMS key isn't needed here.
   #checkov:skip=CKV_AWS_58:Default EKS envelope encryption (AWS-owned key) is used; CMK not used (cost)
   #checkov:skip=CKV_AWS_39:Public API endpoint per spec (no VPN/bastion)
+  #checkov:skip=CKV_AWS_37:Log types are api, audit, authenticator per spec (technical-spec.md#cluster-configuration); others skipped for CloudWatch cost
+  #checkov:skip=CKV_AWS_339:False positive; Checkov's version list lacks 1.37, which AWS lists as STANDARD_SUPPORT until 2027-12-01
   name     = local.cluster_name
   version  = var.cluster_version
   role_arn = aws_iam_role.cluster.arn
@@ -77,9 +79,11 @@ resource "aws_eks_cluster" "main" {
     security_group_ids = [var.cluster_sg_id]
 
     # Public endpoint for kubectl (spec); nodes inside the VPC reach the API
-    # through the private endpoint.
+    # through the private endpoint. The public endpoint only accepts the
+    # admin CIDRs (PETPLAT-66, CKV_AWS_38).
     endpoint_public_access  = true
     endpoint_private_access = true
+    public_access_cidrs     = var.public_access_cidrs
   }
 
   access_config {

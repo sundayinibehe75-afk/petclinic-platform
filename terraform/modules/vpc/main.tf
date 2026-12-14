@@ -275,6 +275,7 @@ resource "aws_vpc_security_group_ingress_rule" "rds_mysql_from_nodes" {
 # --- ALB SG rules ------------------------------------------------------------
 
 resource "aws_vpc_security_group_ingress_rule" "alb_http_from_internet" {
+  #checkov:skip=CKV_AWS_260:ALB HTTP 80 from 0.0.0.0/0 is allowed per spec (technical-spec.md#security-groups); the ALB redirects 80 to 443
   security_group_id = aws_security_group.alb.id
   description       = "HTTP from the internet (redirected to HTTPS by the ALB)"
   ip_protocol       = "tcp"

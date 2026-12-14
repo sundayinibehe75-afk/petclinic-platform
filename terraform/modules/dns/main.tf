@@ -11,6 +11,7 @@
 # -----------------------------------------------------------------------------
 
 resource "aws_route53_zone" "main" {
+  #checkov:skip=CKV2_AWS_39:Route 53 query logging not in spec (technical-spec.md#route-53); skipped for CloudWatch cost
   name    = var.domain_name
   comment = "Public hosted zone for ${var.domain_name} (managed by Terraform)"
 
