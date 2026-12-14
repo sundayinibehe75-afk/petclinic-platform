@@ -1,0 +1,48 @@
+# PETPLAT-67 AC: "API Gateway: allow ingress from ALB and from internet (via
+# ingress controller)".
+#
+# Rule 1 (ALB): the Ingress uses target-type: ip, so the ALB connects straight
+#   to the pod IP from its own ENIs inside the VPC. ALB IPs are not fixed, so
+#   the whole VPC CIDR is allowed on 8080. The overlay replaces "{vpc-cidr}"
+#   (dev 10.0.0.0/16, prod 10.1.0.0/16). Internet clients reach the pod only
+#   through the ALB, never directly.
+#   Note: with the AWS VPC CNI, pod IPs also come from the VPC CIDR, so this
+#   rule also lets any pod in the cluster reach api-gateway on 8080.
+# Rule 2 - deviation (beyond the spec): Prometheus (namespace monitoring)
+#   scrapes /actuator/prometheus on 8080.
+# Rule 3 - deviation (beyond the spec): admin-server (Spring Boot Admin) reads
+#   the actuator endpoints on 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-gateway
+  labels:
+    app.kubernetes.io/name: allow-api-gateway
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: "{vpc-cidr}"
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin-server
+      ports:
+        - protocol: TCP
+          port: 8080

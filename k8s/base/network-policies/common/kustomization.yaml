@@ -1,0 +1,24 @@
+# NetworkPolicies for the petclinic namespaces (PETPLAT-67).
+# Spec: docs/technical-spec.md#kubernetes-network-policies
+#
+# Shared policies. Do not apply this folder directly: it has no namespace and uses the
+# placeholder VPC CIDR "{vpc-cidr}". Apply an overlay, which sets both:
+#   kubectl apply -k k8s/base/network-policies/dev    # petclinic-dev,  10.0.0.0/16
+#   kubectl apply -k k8s/base/network-policies/prod   # petclinic-prod, 10.1.0.0/16
+#
+# How the policies combine: Kubernetes NetworkPolicies only ever ADD allowed
+# traffic. default-deny-ingress blocks all ingress; each file below opens one
+# path. Kubelet probes are not affected (traffic from the pod's own node is
+# always allowed by the AWS VPC CNI network policy agent).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - default-deny-ingress.yaml
+  - config-server.yaml
+  - discovery-server.yaml
+  - api-gateway.yaml
+  - domain-services.yaml
+  - genai-to-domain-services.yaml
+  - admin-server.yaml
+  - egress.yaml

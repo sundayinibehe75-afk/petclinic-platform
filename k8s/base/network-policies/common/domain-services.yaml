@@ -1,0 +1,47 @@
+# PETPLAT-67 AC: "Domain services: allow ingress only from API Gateway".
+# Spec table: 8081-8084 from API Gateway pods only (customers 8081, visits
+# 8082, vets 8083, genai 8084; each pod only listens on its own port).
+#
+# Deviation (beyond the spec): also from Prometheus (namespace monitoring),
+#   which scrapes /actuator/prometheus on all 4 domain services.
+# Deviation (beyond the spec): also from admin-server (Spring Boot Admin),
+#   which reads their actuator endpoints.
+# genai-service -> customers/vets is in genai-to-domain-services.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-domain-services
+  labels:
+    app.kubernetes.io/name: allow-domain-services
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - customers-service
+          - visits-service
+          - vets-service
+          - genai-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin-server
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8081
+          endPort: 8084

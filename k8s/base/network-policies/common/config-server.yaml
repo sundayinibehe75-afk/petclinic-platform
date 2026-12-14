@@ -1,0 +1,23 @@
+# PETPLAT-67 AC: "Config Server: allow ingress from all petclinic pods on 8888".
+# "All petclinic pods" = every pod in this namespace (includes the
+# wait-for-config-server init containers).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-config-server
+  labels:
+    app.kubernetes.io/name: allow-config-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: config-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8888

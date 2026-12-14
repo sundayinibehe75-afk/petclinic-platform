@@ -1,0 +1,23 @@
+# PETPLAT-67 AC: "Discovery Server: allow ingress from all petclinic pods on 8761".
+# "All petclinic pods" = every pod in this namespace (Eureka registration and
+# lookups, wait-for-discovery-server init containers).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-discovery-server
+  labels:
+    app.kubernetes.io/name: allow-discovery-server
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: discovery-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8761

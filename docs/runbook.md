@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-12
+**Last Updated:** 2026-12-14
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -22,6 +22,8 @@
 - [ArgoCD: Roll back a service](#procedure-roll-back-a-service-with-argocd) (PETPLAT-116)
 - [ArgoCD: Deployment time and open items](#argocd-deployment-time-and-open-items) (PETPLAT-116)
 - [Observability: Epic 11 notes (dev node count)](#observability-epic-11-notes) (PETPLAT-55..60, 103)
+- [Network: Apply the NetworkPolicies](#procedure-apply-the-networkpolicies) (PETPLAT-67)
+- [Network: Remove the NetworkPolicies quickly](#procedure-remove-the-networkpolicies-quickly) (PETPLAT-67)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -643,3 +645,78 @@ Expected plan: `0 to add, 1 to change, 0 to destroy` (node group `scaling_config
 **Verify:**
 - `kubectl get nodes` lists 5 nodes `Ready`.
 - `kubectl get pods -n tracing` shows the zipkin pod `Running`.
+
+## Network Policies (PETPLAT-67)
+
+The NetworkPolicies are in `k8s/base/network-policies/`: shared rules in `common/`, and one Kustomize overlay per environment (`dev/`, `prod/`) that sets the namespace and the VPC CIDR (dev `10.0.0.0/16`, prod `10.1.0.0/16`). They are enforced by the AWS VPC CNI network policy agent (`enableNetworkPolicy` on the `vpc-cni` add-on, `terraform/modules/eks/`). They are not part of the Helm chart, so ArgoCD does not manage them: apply them with `kubectl`.
+
+| Policy | Allows |
+|--------|--------|
+| `default-deny-ingress` | Nothing (blocks all ingress to every pod in the namespace) |
+| `allow-config-server` | 8888 from all pods in the namespace |
+| `allow-discovery-server` | 8761 from all pods in the namespace |
+| `allow-api-gateway` | 8080 from the VPC CIDR (ALB, `target-type: ip`), Prometheus and admin-server |
+| `allow-domain-services` | 8081-8084 from api-gateway, admin-server and Prometheus |
+| `allow-genai-to-customers-vets` | customers-service 8081 and vets-service 8083 from genai-service |
+| `allow-admin-server` | 9090 from all pods in the namespace (internal only) |
+| `allow-egress` | Same namespace (any port), DNS 53, RDS 3306 (VPC CIDR), HTTPS 443, Zipkin 9411 |
+
+Kubelet liveness and readiness probes are not affected: the VPC CNI agent always allows traffic from the pod's own node. `kubectl port-forward` is not affected either.
+
+### Procedure: Apply the NetworkPolicies
+
+**When:** After the `petclinic-{env}` namespace and services are deployed, or after the cluster was recreated
+**Who:** A cluster admin (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster))
+**Time:** 5 minutes
+
+**Steps:**
+1. Check that the network policy agent runs (2 containers per `aws-node` pod):
+   ```bash
+   kubectl get pods -n kube-system -l k8s-app=aws-node
+   ```
+2. Preview, then apply the policies for the environment:
+   ```bash
+   kubectl diff -k k8s/base/network-policies/{env}
+   kubectl apply -k k8s/base/network-policies/{env}
+   ```
+
+**Verify:**
+- `kubectl get networkpolicy -n petclinic-{env}` lists 8 policies.
+- `kubectl get policyendpoints -n petclinic-{env}` lists one PolicyEndpoint per policy (the agent has picked them up).
+- `kubectl get pods -n petclinic-{env}` shows every pod `Running` and `READY` (probes still pass).
+- The app still loads through the ALB: `curl -s -o /dev/null -w '%{http_code}\n' https://petclinic-dev.{domain}/` returns `200` (dev).
+- A pod that is not api-gateway cannot reach a domain service (times out):
+  ```bash
+  kubectl run np-test -n petclinic-{env} --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- -T 3 http://customers-service:8081/actuator/health
+  ```
+- Prometheus targets are still `UP` (`kubectl port-forward -n monitoring svc/prometheus 9090:9090`, then open http://localhost:9090/targets), and new traces still appear in Zipkin.
+
+**Rollback:**
+- See [Remove the NetworkPolicies quickly](#procedure-remove-the-networkpolicies-quickly).
+
+### Procedure: Remove the NetworkPolicies quickly
+
+**When:** Something breaks after applying the policies (pods not `READY`, timeouts between services, `502` from the ALB)
+**Who:** A cluster admin
+**Time:** 1 minute
+
+**Steps:**
+1. Remove all policies for the environment. With no policy left, all traffic is allowed again (VPC CNI standard mode):
+   ```bash
+   kubectl delete -k k8s/base/network-policies/{env}
+   ```
+   If the folder is not at hand, delete them by namespace:
+   ```bash
+   kubectl delete networkpolicy --all -n petclinic-{env}
+   ```
+2. Or remove only the policy you suspect, for example egress:
+   ```bash
+   kubectl delete networkpolicy allow-egress -n petclinic-{env}
+   ```
+
+**Verify:**
+- `kubectl get networkpolicy -n petclinic-{env}` returns `No resources found`.
+- `kubectl get pods -n petclinic-{env}` shows every pod `READY` again.
+
+**Rollback:**
+- Re-apply with `kubectl apply -k k8s/base/network-policies/{env}` once the cause is fixed.

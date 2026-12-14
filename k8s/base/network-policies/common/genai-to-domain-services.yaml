@@ -1,0 +1,33 @@
+# PETPLAT-67 AC: "Domain services: allow ingress only from API Gateway".
+# Deviation (beyond the spec, approved 2026-12-14): genai-service calls
+# customers-service (owners, via Eureka) and vets-service (http://vets-service/)
+# directly, not through the gateway. Without this rule its chat features fail.
+# Only those two targets, only their own ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-genai-to-customers-vets
+  labels:
+    app.kubernetes.io/name: allow-genai-to-customers-vets
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - customers-service
+          - vets-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: genai-service
+      ports:
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 8083
