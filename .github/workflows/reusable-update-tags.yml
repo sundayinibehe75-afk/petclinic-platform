@@ -56,8 +56,20 @@ jobs:
           set -euo pipefail
           # yq (mikefarah) is preinstalled on GitHub's ubuntu runners.
           yq --version
+          # HIGH #1 security audit fix: validate inputs before using them.
+          if [[ ! "${SHA}" =~ ^[0-9a-f]{7}$ ]]; then
+            echo "::error::Invalid sha '${SHA}': must be 7 lowercase hex characters"
+            exit 1
+          fi
+          allowed=" config-server discovery-server api-gateway customers-service visits-service vets-service genai-service admin-server "
           for service in ${SERVICES}; do
-            yq -i ".image.tag = \"${SHA}\"" "helm-values/${service}.yaml"
+            if [[ "${allowed}" != *" ${service} "* ]]; then
+              echo "::error::Invalid service '${service}': not one of the 8 petclinic services"
+              exit 1
+            fi
+          done
+          for service in ${SERVICES}; do
+            yq -i '.image.tag = strenv(SHA)' "helm-values/${service}.yaml"
             echo "${service}: image.tag = $(yq '.image.tag' "helm-values/${service}.yaml")"
           done
           git diff --stat
