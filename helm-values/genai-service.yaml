@@ -25,6 +25,8 @@ configData:
   # Histogram via SPRING_APPLICATION_JSON: the property key percentiles-histogram has a dash,
   # which an env var name cannot express (the env var broke startup with a double[] bind error).
   SPRING_APPLICATION_JSON: '{"management":{"metrics":{"distribution":{"percentiles-histogram":{"http.server.requests":true}}}}}'
+  # HIGH #2 security audit fix: only expose health, info, prometheus
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,prometheus"
 # From the openai-api-key Secret (ExternalSecret k8s/base/external-secrets/openai-api-key.yaml, PETPLAT-36)
 secrets:
   - name: OPENAI_API_KEY
