@@ -442,7 +442,12 @@ ArgoCD **v3.6.6** runs in the `argocd` namespace and deploys the Helm chart from
    ```bash
    kubectl apply -f k8s/argocd/argocd-rbac-cm.yaml
    ```
-3. Apply the dev Applications in startup order. Wait until each of the first two is `Healthy` before going on:
+3. Apply the AppProjects **before** any Application. An Application whose project does not exist is rejected, and the projects limit apps to this repository and their own namespace (HIGH #6 security audit fix):
+   ```bash
+   kubectl apply -f k8s/argocd/projects/
+   kubectl get appprojects -n argocd
+   ```
+4. Apply the dev Applications in startup order. Wait until each of the first two is `Healthy` before going on:
    ```bash
    kubectl apply -f k8s/argocd/applications/dev/config-server.yaml
    kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/config-server-dev -n argocd --timeout=5m
@@ -450,13 +455,14 @@ ArgoCD **v3.6.6** runs in the `argocd` namespace and deploys the Helm chart from
    kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/discovery-server-dev -n argocd --timeout=5m
    kubectl apply -f k8s/argocd/applications/dev/
    ```
-4. Apply the prod Applications. They have no automatic sync, so this deploys nothing:
+5. Apply the prod Applications. They have no automatic sync, so this deploys nothing:
    ```bash
    kubectl apply -f k8s/argocd/applications/prod/
    ```
 
 **Verify:**
 - `kubectl get pods -n argocd` shows all 7 pods `Running`.
+- `kubectl get appprojects -n argocd` shows `default`, `petclinic-dev` and `petclinic-prod`.
 - `kubectl get applications -n argocd` shows the 8 dev apps `Synced` / `Healthy` and the 8 prod apps `OutOfSync` / `Missing`.
 
 **Rollback:**
@@ -549,8 +555,8 @@ Roles are defined in `k8s/argocd/argocd-rbac-cm.yaml`. Apply the file again afte
 Check the policy (a warning about `role:admin` not being found is harmless, because that role is built in):
 
 ```bash
-argocd admin settings rbac can role:developer sync applications default/vets-service-dev --namespace argocd    # Yes
-argocd admin settings rbac can role:developer sync applications default/vets-service-prod --namespace argocd   # No
+argocd admin settings rbac can role:developer sync applications petclinic-dev/vets-service-dev --namespace argocd    # Yes
+argocd admin settings rbac can role:developer sync applications petclinic-prod/vets-service-prod --namespace argocd   # No
 ```
 
 **SSO is not configured.** Login through GitHub (using Dex, which ships with ArgoCD) is an optional future enhancement. GitHub teams could then be bound to `role:developer`.

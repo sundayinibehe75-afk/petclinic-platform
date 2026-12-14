@@ -5,7 +5,8 @@
 #   role:admin     - built-in ArgoCD role: full access to all apps and settings.
 #   role:developer - view all apps, sync only *-dev apps. No prod sync.
 #
-# Object format for applications is <project>/<app-name>; all apps use project "default".
+# Object format for applications is <project>/<app-name>. Dev apps use project
+# "petclinic-dev", prod apps "petclinic-prod" (k8s/argocd/projects/, HIGH #6 security audit fix).
 # policy.default is left unset, so users with no role binding see nothing.
 apiVersion: v1
 kind: ConfigMap
@@ -20,8 +21,8 @@ data:
   policy.csv: |
     # Developer: read-only view of every application
     p, role:developer, applications, get, */*, allow
-    # Developer: sync dev applications only (names end in -dev)
-    p, role:developer, applications, sync, default/*-dev, allow
+    # Developer: sync dev applications only (everything in project petclinic-dev)
+    p, role:developer, applications, sync, petclinic-dev/*, allow
 
     # Bind the local admin account to the built-in admin role
     g, admin, role:admin

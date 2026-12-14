@@ -5,7 +5,7 @@ metadata:
   name: genai-service-dev
   namespace: argocd
 spec:
-  project: default
+  project: petclinic-dev
   source:
     repoURL: https://github.com/sundayinibehe75-afk/petclinic-platform.git
     targetRevision: main

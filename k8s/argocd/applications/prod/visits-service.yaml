@@ -5,7 +5,7 @@ metadata:
   name: visits-service-prod
   namespace: argocd
 spec:
-  project: default
+  project: petclinic-prod
   source:
     repoURL: https://github.com/sundayinibehe75-afk/petclinic-platform.git
     targetRevision: main

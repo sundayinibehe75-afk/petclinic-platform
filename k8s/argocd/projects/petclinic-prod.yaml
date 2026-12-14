@@ -1,0 +1,26 @@
+# ArgoCD AppProject for the prod Applications (HIGH #6 security audit fix).
+# Replaces the built-in "default" project, which allows any repo, any
+# destination and any cluster-scoped resource.
+#   - sourceRepos: only this platform repository
+#   - destinations: only the in-cluster API server, namespace petclinic-prod
+#   - cluster-scoped resources: only Namespace (needed for CreateNamespace=true)
+# The prod Applications are manual sync only (set in each Application, not here).
+# Apply this file BEFORE the Applications in k8s/argocd/applications/prod/.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: petclinic-prod
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: petclinic-prod
+    app.kubernetes.io/part-of: petclinic
+spec:
+  description: Petclinic prod services (namespace petclinic-prod)
+  sourceRepos:
+    - https://github.com/sundayinibehe75-afk/petclinic-platform.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: petclinic-prod
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
