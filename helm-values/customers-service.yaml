@@ -10,7 +10,7 @@ component: backend
 # Image: {image.registry from env file}/customers-service:{tag}
 image:
   name: customers-service
-  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+  tag: "a7b0892" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8081
 service:
   port: 8081

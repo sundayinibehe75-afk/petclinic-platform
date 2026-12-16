@@ -10,7 +10,7 @@ component: frontend
 # Image: {image.registry from env file}/api-gateway:{tag}
 image:
   name: api-gateway
-  tag: "cb1122d" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
+  tag: "a7b0892" # commit SHA; CI updates this line (yq -i '.image.tag = "<sha>"')
 containerPort: 8080
 service:
   port: 8080
