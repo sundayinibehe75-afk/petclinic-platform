@@ -1,6 +1,10 @@
 # Namespaces for the petclinic application (PETPLAT-38).
-# One namespace per environment. Pod Security Admission: enforce baseline,
-# warn on anything that is not restricted.
+# One namespace per environment. Pod Security Admission (spec PSA table):
+#   enforce baseline   -> pods that break baseline are rejected
+#   warn    restricted -> kubectl/ArgoCD show a warning for pods that break restricted
+#   audit   restricted -> such pods are recorded in the API server audit log
+#                         (PETPLAT-101; EKS log type "audit", CloudWatch)
+# Why baseline and not restricted: see docs/runbook.md "Pod Security (PETPLAT-101)".
 # Applied on its own (kubectl apply -f k8s/base/namespaces.yaml) before the
 # ExternalSecrets and the overlays: it is not part of k8s/base/kustomization.yaml,
 # because an overlay's `namespace:` setting would rename these objects.
@@ -17,6 +21,7 @@ metadata:
     environment: dev
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -30,3 +35,4 @@ metadata:
     environment: prod
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

@@ -26,6 +26,7 @@
 - [Network: Remove the NetworkPolicies quickly](#procedure-remove-the-networkpolicies-quickly) (PETPLAT-67)
 - [Quotas: Apply the ResourceQuota and LimitRange](#procedure-apply-the-resourcequota-and-limitrange) (PETPLAT-89)
 - [Quotas: Remove the ResourceQuota and LimitRange quickly](#procedure-remove-the-resourcequota-and-limitrange-quickly) (PETPLAT-89)
+- [Pod Security: Verify the PSA labels and securityContext](#procedure-verify-pod-security) (PETPLAT-101)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -804,3 +805,75 @@ Deviations (user-approved 2026-12-16), also noted in the manifests:
 
 **Rollback:**
 - Re-apply with `kubectl apply -k k8s/base/resource-quotas/{env}` once the cause is fixed. Pods that already run keep their resources; removing the LimitRange does not change them.
+
+## Pod Security (PETPLAT-101)
+
+**PSA mode** (labels on `petclinic-dev` and `petclinic-prod` in `k8s/base/namespaces.yaml`, spec "Pod Security Admission"):
+
+| Mode | Level | Effect |
+|------|-------|--------|
+| `enforce` | `baseline` | A pod that breaks baseline (privileged, host namespaces or ports, `hostPath`, added capabilities beyond the default set ...) is rejected |
+| `warn` | `restricted` | `kubectl` and ArgoCD show a warning for a pod that breaks restricted; the pod is still created |
+| `audit` | `restricted` | Such a pod is recorded in the API server audit log (EKS log type `audit`, CloudWatch log group `/aws/eks/petclinic-{env}/cluster`) |
+
+**Why baseline and not restricted:** baseline is the spec's value. The 8 services already meet restricted (see below), so `warn`/`audit` stay quiet for them. Enforcing restricted would also reject the ad-hoc test pods this runbook uses (`kubectl run ... --image=busybox:1.36` for the NetworkPolicy and LimitRange checks run as root without a securityContext) and any debug pod, while adding no protection for the services. `warn` and `audit` show anything that would break restricted, so the switch can be made later with evidence.
+
+**securityContext** (chart defaults in `helm/petclinic-service/values.yaml`, used by every Deployment, main and init containers; the same in `k8s/base/*/deployment.yaml`):
+
+| Setting | Value | Note |
+|---------|-------|------|
+| Pod `runAsNonRoot` / `runAsUser` / `fsGroup` | `true` / `1000` / `1000` | Spec |
+| Pod `seccompProfile` | `RuntimeDefault` | Needed for restricted |
+| Container `allowPrivilegeEscalation` | `false` | Spec |
+| Container `capabilities` | drop `ALL`, add nothing | All ports are 8080-9090, so `NET_BIND_SERVICE` is not needed |
+| Container `privileged` | not set (false) | |
+| Container `readOnlyRootFilesystem` | `false` | **Justified exception:** the AC asks for `true` "where possible"; the spec sets `false` because Spring Boot writes to `/tmp` (Tomcat work directories, multipart uploads, caches). Neither baseline nor restricted requires it. |
+
+### Procedure: Verify pod security
+
+**When:** After the namespaces and services are deployed, after a change to `namespaces.yaml` or the chart's securityContext
+**Who:** A cluster admin (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster))
+**Time:** 10 minutes
+
+**Steps:**
+1. Apply the namespaces (adds the `audit` label to existing namespaces; running pods are not affected):
+   ```bash
+   kubectl diff -f k8s/base/namespaces.yaml
+   kubectl apply -f k8s/base/namespaces.yaml
+   ```
+
+**Verify:**
+- The three labels are set:
+  ```bash
+  kubectl get ns petclinic-{env} -o jsonpath='{.metadata.labels}{"\n"}' | tr ',' '\n' | grep pod-security
+  ```
+  Expected: `enforce` `baseline`, `warn` `restricted`, `audit` `restricted`.
+- All pods start with the constraints (AC "pods start successfully"): `kubectl get pods -n petclinic-{env}` shows every pod `Running` and `READY`, or run `./scripts/smoke-test.sh petclinic-{env}`.
+- The running pods would also pass restricted. This changes nothing (server-side dry run) and prints a warning per pod that would break it; expected: no warnings:
+  ```bash
+  kubectl label --dry-run=server --overwrite ns petclinic-{env} pod-security.kubernetes.io/enforce=restricted
+  ```
+- The pods run as UID 1000 with the securityContext from the chart:
+  ```bash
+  kubectl exec -n petclinic-{env} deploy/customers-service -- id
+  kubectl get pod -n petclinic-{env} -l app.kubernetes.io/name=customers-service -o jsonpath='{.items[0].spec.securityContext}{"\n"}{.items[0].spec.containers[0].securityContext}{"\n"}'
+  ```
+- Baseline is enforced: a privileged pod is rejected with `violates PodSecurity "baseline:latest": privileged`:
+  ```bash
+  kubectl run psa-test -n petclinic-{env} --restart=Never --image=busybox:1.36 \
+    --overrides='{"spec":{"containers":[{"name":"psa-test","image":"busybox:1.36","securityContext":{"privileged":true}}]}}'
+  ```
+- Restricted is warned about: a plain `kubectl run` pod is created, with a `Warning: would violate PodSecurity "restricted:latest"` line. Delete it afterwards:
+  ```bash
+  kubectl run psa-warn -n petclinic-{env} --restart=Never --image=busybox:1.36 -- sleep 30
+  kubectl delete pod psa-warn -n petclinic-{env}
+  ```
+- Restricted is audited: in CloudWatch Logs Insights on `/aws/eks/petclinic-{env}/cluster`, the `psa-warn` pod shows up a few minutes later:
+  ```
+  fields @timestamp, objectRef.namespace, objectRef.name, annotations.pod-security.kubernetes.io/audit-violations
+  | filter ispresent(annotations.pod-security.kubernetes.io/audit-violations)
+  | sort @timestamp desc
+  ```
+
+**Rollback:**
+- The `audit` and `warn` labels never block anything. If `enforce: baseline` blocks a needed pod, remove that label for the namespace (`kubectl label ns petclinic-{env} pod-security.kubernetes.io/enforce-`), fix the pod, then re-apply `k8s/base/namespaces.yaml`.

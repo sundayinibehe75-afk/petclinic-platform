@@ -126,6 +126,11 @@ securityContext:
     type: RuntimeDefault
 
 # Container securityContext (main and init containers)
+# JUSTIFIED EXCEPTION (PETPLAT-101): the AC asks for readOnlyRootFilesystem: true
+# "where possible"; the spec (technical-spec.md#securitycontext-all-deployments)
+# sets false because Spring Boot writes to /tmp (Tomcat work dirs, multipart
+# uploads, caches). Not required by PSS baseline or restricted.
+# See docs/runbook.md "Pod Security (PETPLAT-101)".
 containerSecurityContext:
   allowPrivilegeEscalation: false
   capabilities:
