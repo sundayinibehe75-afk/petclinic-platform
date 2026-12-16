@@ -1,0 +1,18 @@
+# Namespace for the k6 load-test Job (PETPLAT-102). Created by
+# run-in-cluster.sh; delete it after the load test (see README.md).
+# PSA: enforce restricted. The k6 pod meets restricted (non-root, no
+# privilege escalation, drop ALL, RuntimeDefault seccomp, emptyDir only).
+# No ResourceQuota here: the petclinic quotas (PETPLAT-89) apply only to
+# petclinic-dev / petclinic-prod, and the k6 pod sets its own requests/limits.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: load-test
+  labels:
+    app.kubernetes.io/name: load-test
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: testing
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

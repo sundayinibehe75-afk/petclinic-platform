@@ -1,0 +1,5 @@
+# k6 run logs from run-in-cluster.sh are not committed (PETPLAT-102).
+# The evidence is the filled-in results template (see ../README.md).
+*
+!.gitignore
+!.gitkeep

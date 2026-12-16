@@ -1,0 +1,79 @@
+# k6 load-test Job (PETPLAT-102). Applied by run-in-cluster.sh, which replaces
+# the __PLACEHOLDERS__; do not apply this file directly.
+# Scripts come from the ConfigMap k6-scripts (the *.js files in
+# scripts/load-tests/), created by run-in-cluster.sh.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6
+  namespace: load-test
+  labels:
+    app.kubernetes.io/name: k6
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: testing
+spec:
+  backoffLimit: 0                 # a failed run (thresholds crossed, exit 99) is not retried
+  activeDeadlineSeconds: 3600     # hard stop after 1 hour
+  ttlSecondsAfterFinished: 86400  # keep the pod (and its log) for a day
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: k6
+        app.kubernetes.io/part-of: petclinic
+        app.kubernetes.io/component: testing
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345          # the k6 user in the grafana/k6 image
+        runAsGroup: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          # Multi-arch (amd64 + arm64 for the Graviton nodes); same version as
+          # used for `k6 inspect` in the README.
+          image: grafana/k6:2.4.0
+          args: ["run", "--no-color", "/scripts/__SCRIPT__"]
+          env:
+            - name: BASE_URL
+              value: "__BASE_URL__"
+            - name: VUS
+              value: "__VUS__"
+            - name: RAMP_UP
+              value: "__RAMP_UP__"
+            - name: STEADY
+              value: "__STEADY__"
+            - name: RAMP_DOWN
+              value: "__RAMP_DOWN__"
+            - name: THINK_TIME
+              value: "__THINK_TIME__"
+            - name: ALLOW_PROD
+              value: "__ALLOW_PROD__"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: k6-scripts
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

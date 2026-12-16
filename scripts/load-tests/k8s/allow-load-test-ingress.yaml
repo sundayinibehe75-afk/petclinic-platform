@@ -1,0 +1,39 @@
+# TEMPORARY NetworkPolicy for the load test (PETPLAT-102). Not part of
+# k8s/base/network-policies (PETPLAT-67): run-in-cluster.sh applies it into the
+# target namespace (-n petclinic-dev) for the length of the run and deletes it
+# afterwards.
+#
+# Why it is needed: allow-api-gateway admits port 8080 only from the VPC CIDR
+# (ipBlock, meant for the ALB), Prometheus and admin-server. The k6 pod's IP is
+# also in the VPC CIDR (VPC CNI), but whether an ipBlock rule matches pod
+# traffic is implementation-defined in Kubernetes, so the test should not
+# depend on it. This rule allows exactly the k6 pod in the load-test namespace,
+# on 8080, to api-gateway only. NetworkPolicies only add allowed traffic, so
+# this opens nothing else. The domain services are still reached only through
+# api-gateway (allow-domain-services), as in normal operation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-load-test-to-api-gateway
+  labels:
+    app.kubernetes.io/name: allow-load-test-to-api-gateway
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+    app.kubernetes.io/component: testing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: load-test
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: k6
+      ports:
+        - protocol: TCP
+          port: 8080
