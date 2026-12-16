@@ -1,6 +1,6 @@
 # Security Audit
 
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-16
 
 **Purpose:** Security review of the platform for epic E-13: Checkov scan of the Terraform (PETPLAT-66), IAM review (PETPLAT-68), image scanning (PETPLAT-69, PETPLAT-70), security group audit (PETPLAT-71), and the status of every finding from the full security audit of 2026-12-14.
 
@@ -449,6 +449,7 @@ aws iam list-organizations-features
 | MED-7 | Observability stack has no auth or TLS; Grafana and Slack webhook Secrets created by hand | Accepted risk | All ClusterIP only, with access by `kubectl port-forward`. The hand-created Secrets are documented E-11 exceptions. NetworkPolicies cover only the petclinic namespaces. |
 | MED-8 | Claude Code safety hooks can be bypassed (warn hook exits 1, regex gaps, PowerShell not covered, secret-commit gaps) | Open (out of E-13 scope) | Developer tooling, not platform infrastructure. Not in any E-13 acceptance criterion. |
 | MED-9 | `actions/checkout` pinned by tag; checkout token persists in `.git/config`; image tags not digest-pinned; chart default tag `latest` | Partly accepted, partly open (out of E-13 scope) | The `latest` chart default was approved in E-16: every service values file overrides it with a commit SHA. Pinning `checkout` by SHA and `persist-credentials: false` are open, and not in any E-13 acceptance criterion. |
+| MED-10 | Domain-service actuator `prometheus` and `info` public through the gateway routes (`/api/*/actuator/prometheus`) | Open, verify at next bring-up | Found 2026-12-16 while writing the PETPLAT-86 smoke test (not part of the 2026-12-14 audit). The gateway routes `/api/{customer,visit,vet,genai}/**` with `StripPrefix=2` (spring-petclinic-api-gateway `application.yml`), so `https://petclinic-{env}.{domain}/api/customer/actuator/prometheus` reaches customers-service's `/actuator/prometheus` through the public ALB. HIGH-2 limited the exposure to `health,info,prometheus` but did not close this path. Seen in code only, not yet on a running cluster. Verify: `curl -s -o /dev/null -w '%{http_code}\n' https://petclinic-dev.{domain}/api/{customer,visit,vet,genai}/actuator/prometheus` (200 = exposed). Not fixed, no decision yet. A fix must keep Prometheus scraping working (it scrapes the pods directly) and must account for `scripts/smoke-test.sh` check 4, which calls `/api/{prefix}/actuator/health` through the gateway. |
 
 ### Low
 
@@ -470,4 +471,5 @@ aws iam list-organizations-features
 - **Member account root** (HIGH-3): confirm from the management account that the root credentials are centrally managed (`aws iam list-organizations-features`).
 - **ServiceAccount token automount and observability PSA labels** (MED-6, PETPLAT-101).
 - **Out of E-13 scope** (not in any acceptance criterion): pin `actions/checkout` by SHA and set `persist-credentials: false` (MED-9); safety hooks (MED-8); `settings.local.json` (LOW-8).
-- **At the next dev bring-up:** apply the Terraform (EKS CIDRs), the AppProjects and the NetworkPolicies, then verify HIGH-2, HIGH-5, HIGH-6, MED-2 and the ALB SG finding ([PETPLAT-71](#petplat-71-security-group-audit)).
+- **Actuator through the gateway routes** (MED-10): no decision yet on a fix.
+- **At the next dev bring-up:** apply the Terraform (EKS CIDRs), the AppProjects and the NetworkPolicies, then verify HIGH-2, HIGH-5, HIGH-6, MED-2, MED-10 and the ALB SG finding ([PETPLAT-71](#petplat-71-security-group-audit)).
