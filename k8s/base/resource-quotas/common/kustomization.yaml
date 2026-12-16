@@ -1,0 +1,17 @@
+# ResourceQuota and LimitRange for the petclinic namespaces (PETPLAT-89).
+# Spec: docs/technical-spec.md#resource-quotas
+#
+# Shared manifests. Do not apply this folder directly: it has no namespace.
+# Apply an overlay, which sets it:
+#   kubectl apply -k k8s/base/resource-quotas/dev    # petclinic-dev
+#   kubectl apply -k k8s/base/resource-quotas/prod   # petclinic-prod
+#
+# Dev and prod use the same values (spec), so the overlays only set the
+# namespace. They are kept separate, like k8s/base/network-policies/, so an
+# environment can get its own numbers later with a patch.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - limit-range.yaml
+  - resource-quota.yaml

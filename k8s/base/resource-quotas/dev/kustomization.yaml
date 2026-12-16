@@ -1,0 +1,11 @@
+# ResourceQuota and LimitRange for petclinic-dev (PETPLAT-89).
+# Apply:  kubectl apply -k k8s/base/resource-quotas/dev
+# Sets the namespace only; values are the spec values from ../common
+# (4 CPU requests, 4Gi memory requests, 30 pods).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: petclinic-dev
+
+resources:
+  - ../common

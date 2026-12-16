@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-16
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -24,6 +24,8 @@
 - [Observability: Epic 11 notes (dev node count)](#observability-epic-11-notes) (PETPLAT-55..60, 103)
 - [Network: Apply the NetworkPolicies](#procedure-apply-the-networkpolicies) (PETPLAT-67)
 - [Network: Remove the NetworkPolicies quickly](#procedure-remove-the-networkpolicies-quickly) (PETPLAT-67)
+- [Quotas: Apply the ResourceQuota and LimitRange](#procedure-apply-the-resourcequota-and-limitrange) (PETPLAT-89)
+- [Quotas: Remove the ResourceQuota and LimitRange quickly](#procedure-remove-the-resourcequota-and-limitrange-quickly) (PETPLAT-89)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
 
 ---
@@ -720,3 +722,85 @@ Kubelet liveness and readiness probes are not affected: the VPC CNI agent always
 
 **Rollback:**
 - Re-apply with `kubectl apply -k k8s/base/network-policies/{env}` once the cause is fixed.
+
+## Resource Quotas (PETPLAT-89)
+
+The ResourceQuota and LimitRange are in `k8s/base/resource-quotas/`: shared manifests in `common/`, and one Kustomize overlay per environment (`dev/`, `prod/`) that sets the namespace. Dev and prod use the same values (spec "Resource Quotas"). They are not part of the Helm chart, so ArgoCD does not manage them: apply them with `kubectl`.
+
+| Object | Name | Values |
+|--------|------|--------|
+| ResourceQuota | `petclinic-quota` | `requests.cpu: 4`, `requests.memory: 4Gi`, `pods: 30` |
+| LimitRange | `petclinic-container-defaults` | Containers that set none get requests `100m` / `128Mi` and limits `500m` / `512Mi` |
+
+The 8 services set their own requests and limits in the chart, so the LimitRange only affects pods created another way (for example `kubectl run` test pods). A container that sets a limit but no request gets request = its own limit, not the default.
+
+Deviations (user-approved 2026-12-16), also noted in the manifests:
+- **Spec values, not the AC examples:** the AC numbers (dev 8 CPU / 16Gi, prod 32 CPU / 64Gi / 80 pods) are only "e.g."; both environments use the spec's 4 CPU / 4Gi / 30 pods.
+- **Requests, not limits:** the quota counts `requests.*`. The limits of the 8 services alone are 4500m CPU in dev and 8000m CPU / 7Gi in prod at normal replica counts, so a `limits.*` quota of 4 / 4Gi would block normal deployments.
+- **LimitRange CPU defaults:** CLAUDE.md gives only memory (128Mi / 512Mi). The CPU defaults (100m / 500m) come from the chart (`helm/petclinic-service/values.yaml`); they are needed because the quota counts `requests.cpu` and rejects pods without one.
+- **Known prod edge case:** totals from `helm template` of all 8 services:
+
+  | Case | Pods | requests.cpu | requests.memory | Fits |
+  |------|------|--------------|-----------------|------|
+  | Dev, normal (1 replica each) | 8 | 900m | 1Gi | Yes |
+  | Dev, all 8 rolling out at once | 16 | 1800m | 2Gi | Yes |
+  | Prod, normal | 14 | 1600m | 1.75Gi | Yes |
+  | Prod, every HPA at max | 26 | 3200m | 3.25Gi | Yes |
+  | Prod, every HPA at max + one rollout (api-gateway, the largest) | 28 | 3600m | 3.5Gi | Yes |
+  | Prod, every HPA at max + all 8 rolling out at once | 35 | 4300m | 4.375Gi | **No** |
+
+  In the last case pods over the quota are refused: rollouts stall (the default rolling update never removes a pod before its replacement is ready, so no service goes down) and the HPA cannot scale up until the rollouts finish. Accepted because the spec sizes the quota to the nodes (2x t4g.small, 4 vCPU / 4 GiB in total), which could not schedule that case anyway. Avoid syncing all 8 prod Applications at once while the HPAs are near max.
+
+### Procedure: Apply the ResourceQuota and LimitRange
+
+**When:** After the `petclinic-{env}` namespace exists, or after the cluster was recreated
+**Who:** A cluster admin (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster))
+**Time:** 5 minutes
+
+**Steps:**
+1. Preview, then apply for the environment:
+   ```bash
+   kubectl diff -k k8s/base/resource-quotas/{env}
+   kubectl apply -k k8s/base/resource-quotas/{env}
+   ```
+   A quota does not evict running pods; it only checks pods created from now on.
+
+**Verify:**
+- `kubectl get resourcequota,limitrange -n petclinic-{env}` lists `petclinic-quota` and `petclinic-container-defaults`.
+- `kubectl describe resourcequota petclinic-quota -n petclinic-{env}` shows `Used` below `Hard` (dev about 8 pods / 900m / 1Gi, prod about 14 pods / 1600m / 1792Mi, more if HPAs have scaled up).
+- A pod without resources gets the defaults (AC "pod without resource requests gets default applied"):
+  ```bash
+  kubectl run lr-test -n petclinic-{env} --restart=Never --image=busybox:1.36 -- sleep 30
+  kubectl get pod lr-test -n petclinic-{env} -o jsonpath='{.spec.containers[0].resources}{"\n"}'
+  kubectl delete pod lr-test -n petclinic-{env}
+  ```
+  Expected: `{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"100m","memory":"128Mi"}}`.
+- A rollout still completes, for example in dev: `argocd app sync api-gateway-dev`, then `kubectl rollout status deployment/api-gateway -n petclinic-dev`.
+
+**Rollback:**
+- See [Remove the ResourceQuota and LimitRange quickly](#procedure-remove-the-resourcequota-and-limitrange-quickly).
+
+### Procedure: Remove the ResourceQuota and LimitRange quickly
+
+**When:** Pods are refused with `exceeded quota` (in `kubectl get events -n petclinic-{env}` or the ReplicaSet events), a rollout or HPA scale-up is stuck, or the LimitRange gives a pod the wrong resources
+**Who:** A cluster admin
+**Time:** 1 minute
+
+**Steps:**
+1. Remove both for the environment:
+   ```bash
+   kubectl delete -k k8s/base/resource-quotas/{env}
+   ```
+   If the folder is not at hand, delete them by name:
+   ```bash
+   kubectl delete resourcequota petclinic-quota -n petclinic-{env}
+   kubectl delete limitrange petclinic-container-defaults -n petclinic-{env}
+   ```
+2. Or remove only the quota and keep the defaults (`kubectl delete resourcequota petclinic-quota -n petclinic-{env}`). Stuck rollouts and scale-ups continue on their own within a minute.
+
+**Verify:**
+- `kubectl get resourcequota,limitrange -n petclinic-{env}` returns `No resources found`.
+- `kubectl get deploy -n petclinic-{env}` shows every Deployment with `READY` equal to its desired replicas.
+
+**Rollback:**
+- Re-apply with `kubectl apply -k k8s/base/resource-quotas/{env}` once the cause is fixed. Pods that already run keep their resources; removing the LimitRange does not change them.

@@ -1,0 +1,12 @@
+# ResourceQuota and LimitRange for petclinic-prod (PETPLAT-89).
+# Apply:  kubectl apply -k k8s/base/resource-quotas/prod
+# Sets the namespace only; values are the spec values from ../common
+# (4 CPU requests, 4Gi memory requests, 30 pods), the same as dev.
+# See the prod edge-case deviation note in ../common/resource-quota.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: petclinic-prod
+
+resources:
+  - ../common

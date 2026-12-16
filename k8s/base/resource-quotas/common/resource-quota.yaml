@@ -1,0 +1,39 @@
+# PETPLAT-89 AC: "ResourceQuota per namespace: max CPU, max memory, max pods".
+# Spec: docs/technical-spec.md#resource-quotas (4 CPU, 4Gi, 30 pods; dev and prod the same).
+#
+# DEVIATION (user-approved 2026-12-16): the AC example numbers (dev 8 CPU /
+# 16Gi / 30 pods, prod 32 CPU / 64Gi / 80 pods) are only "e.g."; the spec
+# values are used for both environments, so dev and prod are identical.
+#
+# DEVIATION (user-approved 2026-12-16): the quota counts requests.cpu and
+# requests.memory, not limits.*. Totals from `helm template` of all 8 services:
+# the limits alone are 4500m CPU in dev and 8000m CPU / 7Gi in prod with the
+# normal replica counts, so a limits quota of 4 CPU / 4Gi would block normal
+# deployments. Requests: dev 900m / 1Gi (8 pods), prod 1600m / 1.75Gi (14 pods).
+#
+# DEVIATION (user-approved 2026-12-16), known prod edge case: prod fits with
+# every HPA at max (26 pods, 3200m, 3.25Gi) plus one rollout at a time
+# (api-gateway, the largest: 28 pods, 3600m, 3.5Gi). It does NOT fit when every
+# HPA is at max AND all 8 services roll out at once (35 pods, 4300m, 4.375Gi).
+# Then pods over the quota are refused: rollouts stall (they do not take a
+# service down, the default rolling update never removes a pod before its
+# replacement is ready) and the HPA cannot scale up until the rollouts finish.
+# Accepted because the spec sizes the quota to the nodes (2x t4g.small,
+# 4 vCPU / 4 GiB in total), which could not schedule that case anyway.
+# See docs/runbook.md "Resource Quotas (PETPLAT-89)".
+#
+# Every pod must now have CPU and memory requests or it is rejected; the
+# LimitRange in limit-range.yaml fills them in for containers that set none.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: petclinic-quota
+  labels:
+    app.kubernetes.io/name: petclinic-quota
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 4Gi
+    pods: "30"

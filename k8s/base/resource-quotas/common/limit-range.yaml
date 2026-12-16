@@ -1,0 +1,30 @@
+# PETPLAT-89 AC: "LimitRange: default requests and limits for containers that
+# don't specify them". Memory defaults match CLAUDE.md "Resources":
+# 128Mi request / 512Mi limit.
+#
+# DEVIATION (user-approved 2026-12-16): CLAUDE.md and the spec give no CPU
+# default, but the quota counts requests.cpu, so every container needs one.
+# The CPU defaults are the chart defaults (helm/petclinic-service/values.yaml):
+# 100m request / 500m limit.
+#
+# The 8 services set their own requests and limits in the chart, so this only
+# affects pods created another way (e.g. `kubectl run` test pods).
+# Kubernetes rule to know: a container that sets a limit but no request gets
+# request = its own limit, not defaultRequest.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: petclinic-container-defaults
+  labels:
+    app.kubernetes.io/name: petclinic-container-defaults
+    app.kubernetes.io/part-of: petclinic
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
