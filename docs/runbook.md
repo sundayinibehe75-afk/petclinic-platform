@@ -1,6 +1,6 @@
 # Runbook — Petclinic Platform
 
-**Last Updated:** 2026-12-16
+**Last Updated:** 2026-12-18
 
 **Purpose:** Step-by-step procedures for day-to-day operation of the petclinic EKS platform. Run every command from the repository root.
 
@@ -9,6 +9,9 @@
 - [EKS: Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster) (PETPLAT-14)
 - [EKS: Add a user or role to a cluster](#procedure-add-a-user-or-role-to-a-cluster) (PETPLAT-14)
 - [EKS: Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions) (PETPLAT-84)
+- [EKS: Version upgrade strategy (checklist, add-on matrix, schedule)](#eks-version-upgrades) (PETPLAT-91)
+- [EKS: Upgrade the EKS Kubernetes version](#procedure-upgrade-the-eks-kubernetes-version) (PETPLAT-91)
+- [EKS: Roll back a failed Kubernetes version upgrade](#procedure-roll-back-a-failed-kubernetes-version-upgrade) (PETPLAT-91)
 - [ECR: Build and push the initial images](#procedure-build-and-push-the-initial-images) (PETPLAT-85)
 - [Secrets: Install the External Secrets Operator](#procedure-install-the-external-secrets-operator) (PETPLAT-34)
 - [Secrets: Add a new secret](#procedure-add-a-new-secret) (PETPLAT-34)
@@ -113,7 +116,7 @@ Nodes reach the API through the private endpoint; `kubectl` uses the public endp
    ```
 4. Check the add-ons (step "Verify" below), then repeat step 3 for `prod`.
 
-**Kubernetes version upgrades:** upgrade the control plane one minor version at a time (`cluster_version`), apply, then upgrade the add-ons to versions for the new Kubernetes version, apply again. The node group's AMI follows the cluster version on the next node group update.
+**Kubernetes version upgrades:** follow [Upgrade the EKS Kubernetes version](#procedure-upgrade-the-eks-kubernetes-version) (PETPLAT-91), which uses this procedure in its steps.
 
 **Verify:**
 - `aws eks describe-addon --cluster-name petclinic-{env} --addon-name {addon} --region eu-central-1 --query 'addon.[addonVersion,status]'` shows the new version and `ACTIVE`.
@@ -121,6 +124,167 @@ Nodes reach the API through the private endpoint; `kubectl` uses the public endp
 
 **Rollback:**
 - Set the previous version back in `addon_versions`, then plan and apply. EKS supports downgrading an add-on to an earlier version that is compatible with the cluster's Kubernetes version.
+
+---
+
+## EKS Version Upgrades
+
+Both clusters run the Kubernetes version in `cluster_version` (default `1.37` in `terraform/environments/{env}/variables.tf`). EKS gives each minor version 14 months of standard support. The cluster uses `upgrade_policy { support_type = "STANDARD" }` (`terraform/modules/eks/main.tf`), so it never enters paid extended support: **at the end of standard support, AWS upgrades the control plane automatically**. That auto-upgrade does not upgrade the node groups or the add-ons, so we always upgrade ourselves before that date.
+
+In the commands below, `{current}` is the running version (for example `1.37`) and `{target}` is the next minor version (for example `1.38`). Upgrade **one minor version at a time**. Set `TF_VAR_openai_api_key` before any Terraform command ([terraform-ops.md, section 2](terraform-ops.md#2-before-any-terraform-command-set-tf_var_openai_api_key)).
+
+### Schedule
+
+| When | What |
+|------|------|
+| Monthly | Check for new versions: `aws eks describe-cluster-versions --region eu-central-1 --query 'clusterVersions[].[clusterVersion,versionStatus,endOfStandardSupportDate]' --output table`. Check the add-on versions too ([Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions), step 1) and the vendor releases of the components in the matrix below. |
+| When a new minor version is available on EKS | Plan the upgrade: dev first, prod after dev has run on it without problems. |
+| Deadline | Finish prod before the `endOfStandardSupportDate` of `{current}` (1.37: 2027-12-01). After that date, the `STANDARD` upgrade policy upgrades the control plane automatically, at a time AWS chooses. AWS sends deprecation notices at least 60 days before the end of standard support. |
+
+### Add-on compatibility matrix
+
+Versions pinned in this repo today (cluster `1.37`). Before an upgrade, each line must have a version that supports `{target}`. Where the repo has no confirmed compatibility fact, the matrix says "check vendor release notes".
+
+| Component | Pinned version | Where it is set | Compatibility with Kubernetes |
+|-----------|----------------|-----------------|-------------------------------|
+| vpc-cni (EKS managed add-on) | `v1.22.4-eksbuild.14` | `var.addon_versions` default, `terraform/modules/eks/variables.tf` | EKS default for 1.37 in eu-central-1 (checked 2026-11-25). For `{target}`: `aws eks describe-addon-versions --kubernetes-version {target} --addon-name vpc-cni` |
+| kube-proxy (EKS managed add-on) | `v1.37.0-eksbuild.39` | `var.addon_versions` default, `terraform/modules/eks/variables.tf` | Same as above (`--addon-name kube-proxy`). Its version follows the Kubernetes version |
+| coredns (EKS managed add-on) | `v1.14.7-eksbuild.35` | `var.addon_versions` default, `terraform/modules/eks/variables.tf` | Same as above (`--addon-name coredns`) |
+| aws-ebs-csi-driver (EKS managed add-on) | `v1.68.1-eksbuild.1` | `var.addon_versions` default, `terraform/modules/eks/variables.tf` | Same as above (`--addon-name aws-ebs-csi-driver`) |
+| AWS Load Balancer Controller | chart `3.7.1` (controller v3.7.1) | `CHART_VERSION` in `scripts/install-lb-controller.sh`. Its IAM policy, `terraform/modules/eks/lb-controller-iam-policy.json`, must match the version | Check vendor release notes |
+| Karpenter | chart `1.15.4` | `k8s/base/karpenter/karpenter-install.yaml` (`--version`) | 1.37 needs Karpenter 1.15.x (from the Karpenter compatibility matrix, recorded in that file). For `{target}`: check https://karpenter.sh/docs/upgrading/compatibility/ |
+| External Secrets Operator | `2.15.0` | `ESO_VERSION` in [Install the External Secrets Operator](#procedure-install-the-external-secrets-operator), step 1 | Check vendor release notes |
+| Metrics Server | `v0.9.1` | image tag in `k8s/base/karpenter/metrics-server.yaml` | Check vendor release notes |
+| Argo CD | `v3.6.6` | images in `k8s/argocd/install/install.yaml`. The CLI version is in [Install the ArgoCD CLI and log in](#procedure-install-the-argocd-cli-and-log-in) | Check vendor release notes |
+
+### Pre-upgrade checklist
+
+Do all of these before step 3 of the procedure, for each environment:
+
+- [ ] **Test in dev first.** Prod is upgraded only after the same `{current}` → `{target}` upgrade has worked in dev.
+- [ ] **Deprecation warnings: EKS upgrade insights.** No `ERROR` insight for `{target}`:
+  ```bash
+  aws eks list-insights --cluster-name petclinic-{env} --region eu-central-1 --filter '{"categories":["UPGRADE_READINESS"]}' --query 'insights[].[name,insightStatus.status]' --output table
+  ```
+  For the details of one insight: `aws eks describe-insight --cluster-name petclinic-{env} --region eu-central-1 --id {insight-id}`.
+- [ ] **Deprecation warnings: API server.** No deprecated API was called recently (empty output is good):
+  ```bash
+  kubectl get --raw /metrics | grep apiserver_requested_deprecated_apis
+  ```
+- [ ] **Deprecation warnings: release notes.** Read the Kubernetes and EKS release notes for `{target}` (removed APIs, changed defaults).
+- [ ] **Add-ons.** Every line of the [compatibility matrix](#add-on-compatibility-matrix) has a version that supports `{target}`.
+- [ ] **Verify PDBs.** Every PDB must allow at least 1 disruption, otherwise node drains hang:
+  ```bash
+  kubectl get pdb -A
+  ```
+  Check the `ALLOWED DISRUPTIONS` column is `1` or more. In prod, the 6 services with 2 replicas have a PDB with `minAvailable: 1` (`helm-values/prod.yaml`). `genai-service` and `admin-server` (1 replica, no PDB) are briefly unavailable while their node is replaced. Dev has no PDBs (1 replica each).
+- [ ] **Everything healthy before you start.** `kubectl get nodes` all `Ready`, and ArgoCD apps `Synced / Healthy`.
+
+### Procedure: Upgrade the EKS Kubernetes version
+
+**When:** A new minor version is available and the schedule above says to upgrade, or the end of standard support for `{current}` is coming up
+**Who:** A cluster admin who may run `terraform apply` for the environment. Prod needs approval like any prod change
+**Time:** About 1–2 hours per environment (the control plane update alone usually takes 15–30 minutes)
+
+**Steps:**
+1. **Check release notes.** Confirm `{target}` is in standard support on EKS:
+   ```bash
+   aws eks describe-cluster-versions --region eu-central-1 --query 'clusterVersions[].[clusterVersion,versionStatus,endOfStandardSupportDate]' --output table
+   ```
+   Read the Kubernetes and EKS release notes for `{target}`, then work through the [pre-upgrade checklist](#pre-upgrade-checklist).
+2. **Upgrade the add-ons (before the control plane).**
+   - Components installed outside Terraform: upgrade every component in the [compatibility matrix](#add-on-compatibility-matrix) whose current version does not support `{target}` yet, with its own install method (`scripts/install-lb-controller.sh`, the `helm upgrade` command in `k8s/base/karpenter/karpenter-install.yaml`, the ESO and ArgoCD install procedures in this runbook, `k8s/base/karpenter/metrics-server.yaml`). Update the pinned version in that file.
+   - EKS managed add-ons: for each of the four, check the pinned version is also listed for `{target}` (`vpc-cni` shown, the version is the one in `addon_versions`):
+     ```bash
+     aws eks describe-addon-versions --region eu-central-1 --kubernetes-version {target} --addon-name vpc-cni --query "addons[0].addonVersions[?addonVersion=='v1.22.4-eksbuild.14'].addonVersion" --output text
+     ```
+     If it prints the version, nothing to do now. If it prints nothing, move that add-on to a version listed for both `{current}` and `{target}` with [Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions). Add-ons whose version follows Kubernetes (`kube-proxy`) usually have no such version; they are done in step 4.
+3. **Upgrade the control plane.** Set the `cluster_version` default to `{target}` in `terraform/environments/{env}/variables.tf`, then plan:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -out plan.out)
+   ```
+   The plan must show only `module.eks.aws_eks_cluster.main` updated in place (`version`). Then apply:
+   ```bash
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   ```
+   Check: `aws eks describe-cluster --name petclinic-{env} --region eu-central-1 --query 'cluster.[version,status]'` shows `{target}` and `ACTIVE`.
+4. **Upgrade the remaining managed add-ons** to the default versions for `{target}` with [Upgrade managed add-on versions](#procedure-upgrade-managed-add-on-versions) (step 1 with `--kubernetes-version {target}`). Update the "checked" comment in `addon_versions`.
+5. **Upgrade the node groups.**
+   - Managed node group: it does **not** follow `cluster_version` in Terraform (the node group has no `version` argument), so start a rolling update to `{target}` (one node at a time, `max_unavailable = 1`; the AMI type stays `AL2023_ARM_64_STANDARD`):
+     ```bash
+     aws eks update-nodegroup-version --cluster-name petclinic-{env} --nodegroup-name petclinic-{env}-nodes --kubernetes-version {target} --region eu-central-1
+     ```
+     Follow it with `aws eks describe-update --name petclinic-{env} --nodegroup-name petclinic-{env}-nodes --update-id {update-id} --region eu-central-1` until `Successful`.
+   - Karpenter nodes: the `EC2NodeClass` uses `amiSelectorTerms: alias: al2023@latest` (`k8s/base/karpenter/nodepool.yaml`), so after the control plane upgrade Karpenter marks its nodes as drifted and replaces them with the AMI for `{target}`, respecting the PDBs. Watch it:
+     ```bash
+     kubectl get nodeclaims -o wide
+     ```
+6. Run a plan again. It must show **no changes**; any difference means Terraform and the cluster disagree:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -out plan.out)
+   ```
+7. Run the "Verify" checks below. Repeat steps 1–7 for `prod` only after dev is verified.
+
+**Verify:**
+- `kubectl version` shows server `{target}`.
+- `kubectl get nodes` shows every node `Ready` with kubelet `v{target}.x`.
+- `kubectl get pods -A` shows no pod in `CrashLoopBackOff` or `Pending`.
+- ArgoCD apps are `Synced / Healthy` and the site returns HTTP 200.
+- The step 6 plan shows no changes.
+
+**Rollback:**
+- See [Roll back a failed Kubernetes version upgrade](#procedure-roll-back-a-failed-kubernetes-version-upgrade).
+
+### Procedure: Roll back a failed Kubernetes version upgrade
+
+**When:** The upgrade failed, or workloads break on `{target}` and cannot be fixed quickly
+**Who:** A cluster admin who may run `terraform apply` for the environment
+**Time:** About 1 hour
+
+What can and cannot be undone:
+
+| Part | Rollback possible? |
+|------|--------------------|
+| Control plane, **within 7 days** of the upgrade | Yes, one minor version back (`{target}` → `{current}`), with EKS version rollback. etcd data, workloads and volumes are kept |
+| Control plane, **after 7 days** | **No: it cannot be downgraded.** Fix forward (see below) |
+| Managed node group | Yes, with `update-nodegroup-version`. Must be done **before** the control plane rollback |
+| EKS managed add-ons | Not rolled back by EKS. Downgrade any add-on that does not support `{current}` **before** the control plane rollback |
+| Self-managed components (matrix) | You are responsible. Reinstall the previous version if it no longer works |
+
+**Steps (within 7 days):**
+1. If the control plane update itself failed (`describe-update` shows `Failed`), the cluster stays on `{current}`: read the error, fix the cause and try step 3 of the upgrade again. The steps below are for a cluster already on `{target}`.
+2. Check the rollback readiness insights. Fix any `ERROR`:
+   ```bash
+   aws eks list-insights --cluster-name petclinic-{env} --region eu-central-1 --filter '{"categories":["ROLLBACK_READINESS"]}' --query 'insights[].[name,insightStatus.status]' --output table
+   ```
+3. Roll the managed node group back first (nodes may not be newer than the control plane):
+   ```bash
+   aws eks update-nodegroup-version --cluster-name petclinic-{env} --nodegroup-name petclinic-{env}-nodes --kubernetes-version {current} --region eu-central-1
+   ```
+4. Downgrade every EKS managed add-on whose version does not support `{current}` (`kube-proxy` shown):
+   ```bash
+   aws eks update-addon --cluster-name petclinic-{env} --addon-name kube-proxy --addon-version {previous-addon-version} --region eu-central-1
+   ```
+5. Roll back the control plane:
+   ```bash
+   aws eks update-cluster-version --name petclinic-{env} --kubernetes-version {current} --region eu-central-1
+   ```
+   Follow it with `aws eks describe-update --name petclinic-{env} --update-id {update-id} --region eu-central-1` until `Successful`.
+6. Karpenter nodes: after the rollback, Karpenter detects drift again and replaces its nodes with the `{current}` AMI. Watch `kubectl get nodeclaims -o wide`.
+7. Put Terraform back in line: set `cluster_version` back to `{current}` and `addon_versions` back to the previous values (`git revert` of the upgrade commit), then plan. The plan must show **no changes**:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -out plan.out)
+   ```
+
+**After 7 days (no rollback possible):** fix forward on `{target}`: fix or upgrade the failing workload or component (check the vendor release notes in the [matrix](#add-on-compatibility-matrix)). As a last resort for dev, the cluster can be rebuilt on `{current}` (EKS destroy needs approval, see the safety hooks).
+
+**Verify:**
+- `aws eks describe-cluster --name petclinic-{env} --region eu-central-1 --query 'cluster.[version,status]'` shows `{current}` and `ACTIVE`.
+- `kubectl get nodes` shows every node `Ready` on `{current}`, and `kubectl get pods -A` is healthy.
+- The step 7 plan shows no changes.
+
+**Rollback:**
+- Not applicable. If the rollback fails, stop and fix forward on `{target}`.
 
 ---
 
