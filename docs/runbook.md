@@ -31,6 +31,13 @@
 - [Quotas: Remove the ResourceQuota and LimitRange quickly](#procedure-remove-the-resourcequota-and-limitrange-quickly) (PETPLAT-89)
 - [Pod Security: Verify the PSA labels and securityContext](#procedure-verify-pod-security) (PETPLAT-101)
 - Rollback: see [rollback-runbook.md](rollback-runbook.md) (PETPLAT-54)
+- [Day-2: Restart a service](#procedure-restart-a-service) (PETPLAT-78)
+- [Day-2: Scale a service (manual and HPA)](#procedure-scale-a-service) (PETPLAT-78)
+- [Day-2: Access logs (Loki and kubectl)](#procedure-access-logs) (PETPLAT-78)
+- [Day-2: Connect to RDS via a debug pod](#procedure-connect-to-rds-via-a-debug-pod) (PETPLAT-78)
+- [Day-2: Rotate a secret](#procedure-rotate-a-secret) (PETPLAT-78)
+- [Day-2: Destroy and recreate the stack](#procedure-destroy-and-recreate-the-stack) (PETPLAT-78)
+- Terraform plan/apply safely: see [terraform-ops.md](terraform-ops.md) (PETPLAT-92)
 
 ---
 
@@ -1041,3 +1048,364 @@ Deviations (user-approved 2026-12-16), also noted in the manifests:
 
 **Rollback:**
 - The `audit` and `warn` labels never block anything. If `enforce: baseline` blocks a needed pod, remove that label for the namespace (`kubectl label ns petclinic-{env} pod-security.kubernetes.io/enforce-`), fix the pod, then re-apply `k8s/base/namespaces.yaml`.
+
+---
+
+## Day-2 Operations (PETPLAT-78)
+
+Rolling back a deployment is in [rollback-runbook.md](rollback-runbook.md). Upgrading the EKS version is in [EKS Version Upgrades](#eks-version-upgrades). Running Terraform plan and apply safely is in [terraform-ops.md](terraform-ops.md): set `TF_VAR_openai_api_key` first ([§2](terraform-ops.md#2-before-any-terraform-command-set-tf_var_openai_api_key)), always `plan -out plan.out` then `apply plan.out`.
+
+The 8 services run in `petclinic-{env}`. `{service}` is one of `config-server`, `discovery-server`, `api-gateway`, `customers-service`, `visits-service`, `vets-service`, `genai-service`, `admin-server`.
+
+### Procedure: Restart a service
+
+**When:** A service must re-read something it only reads at startup (a Secret, a config-server change), or it is stuck but not crashing
+**Who:** A cluster admin (see [Connect kubectl to a cluster](#procedure-connect-kubectl-to-a-cluster))
+**Time:** 2–5 minutes per service
+
+**Steps:**
+1. Restart the Deployment:
+   ```bash
+   kubectl rollout restart deployment/{service} -n petclinic-{env}
+   ```
+   Expected output: `deployment.apps/{service} restarted`
+2. Wait for the new pods:
+   ```bash
+   kubectl rollout status deployment/{service} -n petclinic-{env} --timeout=5m
+   ```
+   Expected output: `deployment "{service}" successfully rolled out`
+
+To restart everything, follow the startup order: `config-server`, then `discovery-server`, then the other 6 in one command. The init containers of the other services wait for the first two.
+
+**Verify:**
+- The pods are new (low `AGE`) and `READY 1/1`:
+  ```bash
+  kubectl get pods -n petclinic-{env} -l app.kubernetes.io/name={service}
+  ```
+- `./scripts/smoke-test.sh petclinic-{env}` exits `0`.
+
+**Rollback:**
+- Not needed: a restart changes no spec. If the new pods do not become Ready, follow the [Incident Playbook](incident-playbook.md) (CrashLoopBackOff, Eureka or database scenarios).
+
+### Procedure: Scale a service
+
+**When:** A service needs more or fewer replicas, or the prod autoscaling range must change
+**Who:** A cluster admin; for the permanent change, someone who can push to `main` (and sync prod in ArgoCD)
+**Time:** 5–10 minutes
+
+Replicas are set in Git and deployed by ArgoCD. The `helm-values` keys are in [helm-guide.md §5](helm-guide.md#5-how-to-change-resources-replicas-or-environment-variables).
+
+| Env | Replicas | HPA |
+|-----|----------|-----|
+| dev | `replicaCount: 1` for all services (`helm-values/dev.yaml`) | **None** (`autoscaling` disabled) |
+| prod | `services.<name>.replicaCount` in `helm-values/prod.yaml` | api-gateway 2–6; customers-, visits-, vets-service 2–4; genai-service 1–3; target 70 % CPU. config-server, discovery-server, admin-server have no HPA. |
+
+**Steps (manual, permanent):**
+1. Change the replica count in `helm-values/dev.yaml` (`replicaCount`, all dev services) or `helm-values/prod.yaml` (`services.<name>.replicaCount`).
+2. Render it to check:
+   ```bash
+   scripts/validate-helm.sh --service {service}
+   ```
+   Expected: every release renders without errors.
+3. Commit and push to `main`. Dev auto-syncs. For prod, sync by hand:
+   ```bash
+   argocd app sync {service}-prod
+   ```
+
+**Steps (manual, temporary):** `kubectl scale` works only where ArgoCD does not undo it at once. In dev, self-heal sets the replicas back to Git within seconds. In prod it lasts until the next sync. Do not use it on a service with an HPA: the HPA overrides it.
+```bash
+kubectl scale deployment/{service} -n petclinic-prod --replicas=3
+```
+Expected output: `deployment.apps/{service} scaled`
+
+**Steps (HPA, prod only):**
+1. Change `services.<name>.autoscaling.minReplicas`, `maxReplicas` or `targetCPUUtilizationPercentage` in `helm-values/prod.yaml`, then do steps 2–3 above.
+2. Check the HPA (needs Metrics Server, `kubectl top pods -n petclinic-prod` must work):
+   ```bash
+   kubectl get hpa -n petclinic-prod
+   ```
+   Expected: one line per HPA service with `TARGETS cpu: <n>%/70%`, and `MINPODS`/`MAXPODS` as set. `<unknown>` in `TARGETS` means Metrics Server is missing or not ready.
+
+**Verify:**
+- `kubectl get deployment {service} -n petclinic-{env}` shows `READY` as the new count, for example `3/3`.
+- New pods that stay `Pending` mean the cluster or the namespace quota is full: check `kubectl describe pod` (Karpenter adds nodes; see the "Node not ready" scenario in the [Incident Playbook](incident-playbook.md) for "Too many pods", and [Resource Quotas](#resource-quotas-petplat-89)).
+
+**Rollback:**
+- Revert the commit (`git revert`), push, and sync prod.
+
+### Procedure: Access logs
+
+**When:** Debugging a service, or looking for errors after a deploy
+**Who:** A cluster admin
+**Time:** 5 minutes
+
+**Steps (kubectl, live logs):**
+1. Last lines of one service:
+   ```bash
+   kubectl logs deployment/{service} -n petclinic-{env} --tail=100
+   ```
+   Expected: Spring Boot log lines with timestamps. With more than one replica, this shows one pod; for all pods:
+   ```bash
+   kubectl logs -n petclinic-{env} -l app.kubernetes.io/name={service} --prefix --tail=50
+   ```
+2. Follow live (`Ctrl+C` to stop):
+   ```bash
+   kubectl logs deployment/{service} -n petclinic-{env} -f
+   ```
+3. Logs of the previous, crashed container:
+   ```bash
+   kubectl logs deployment/{service} -n petclinic-{env} --previous
+   ```
+   `previous terminated container ... not found` means the container has not restarted.
+
+**Steps (Loki in Grafana Explore, all pods, searchable):** Loki keeps logs 7 days in dev. FluentBit adds the labels `namespace`, `pod` and `container`.
+1. Start the port-forward and leave it running, then open `http://localhost:3000` and log in (the admin login is in the Secret `grafana-admin`, see [onboarding.md §3.2](onboarding.md#32-check-the-dashboards)):
+   ```bash
+   kubectl port-forward -n monitoring svc/grafana 3000:3000
+   ```
+2. Open **Explore**, choose the **Loki** data source, set the time range, and run:
+   ```logql
+   {namespace="petclinic-{env}", container="{service}"} |= "ERROR"
+   ```
+   Expected: the matching log lines, newest first.
+
+**Verify:**
+- Loki receives logs from the namespace (the list includes `petclinic-{env}`):
+  ```bash
+  kubectl get --raw /api/v1/namespaces/monitoring/services/loki/proxy/loki/api/v1/label/namespace/values
+  ```
+
+**Rollback:**
+- Not applicable (read-only). Stop the port-forward with `Ctrl+C`.
+
+### Procedure: Connect to RDS via a debug pod
+
+**When:** Inspect the data or check the database credentials
+**Who:** A cluster admin; `jq` installed
+**Time:** 5 minutes
+
+RDS accepts 3306 only from the EKS node security group, so the client runs as a pod in the cluster. Run it in `petclinic-{env}`: the `allow-egress` NetworkPolicy allows 3306 to the VPC CIDR and DNS to CoreDNS, and the pod needs no ingress. The username and password come from the Secret `rds-credentials` and are never printed or passed on the command line.
+
+**Steps:**
+1. Get the endpoint:
+   ```bash
+   RDS_HOST="$(aws rds describe-db-instances --region eu-central-1 --db-instance-identifier petclinic-{env}-mysql --query 'DBInstances[0].Endpoint.Address' --output text)"
+   echo "$RDS_HOST"
+   ```
+   Expected: `petclinic-{env}-mysql.<id>.eu-central-1.rds.amazonaws.com`
+2. Build the pod spec and start the client. The container writes the credentials to a client config file and starts `mysql` with it:
+   ```bash
+   OVERRIDES="$(jq -n --arg host "$RDS_HOST" '{spec:{containers:[{name:"debug",image:"mysql:8",stdin:true,tty:true,
+     command:["sh","-c","printf \"[client]\\nuser=%s\\npassword=%s\\n\" \"$DB_USER\" \"$DB_PASS\" > /tmp/my.cnf && exec mysql --defaults-extra-file=/tmp/my.cnf -h \"$RDS_HOST\" petclinic"],
+     env:[{name:"RDS_HOST",value:$host},
+          {name:"DB_USER",valueFrom:{secretKeyRef:{name:"rds-credentials",key:"username"}}},
+          {name:"DB_PASS",valueFrom:{secretKeyRef:{name:"rds-credentials",key:"password"}}}]}]}}')"
+   kubectl run -it --rm debug -n petclinic-{env} --image=mysql:8 --restart=Never --overrides="$OVERRIDES"
+   ```
+   Expected: a `Warning: would violate PodSecurity "restricted:latest"` line (the namespace only warns at `restricted`), then the `mysql>` prompt.
+3. Query read-only unless a change is intended:
+   ```sql
+   SHOW TABLES;
+   SELECT COUNT(*) FROM owners;
+   ```
+   Expected: 7 tables (`owners`, `pets`, `types`, `vets`, `specialties`, `vet_specialties`, `visits`).
+4. Leave with `exit`. Expected: `pod "debug" deleted`.
+
+If the prompt never comes, or `mysql` reports `Can't connect`, follow the "Database connection failures" scenario in the [Incident Playbook](incident-playbook.md) (RDS stopped, security group, NetworkPolicy).
+
+**Verify:**
+- The pod is gone: `kubectl get pod debug -n petclinic-{env}` returns `NotFound`.
+
+**Rollback:**
+- If the pod was left behind (for example the terminal closed): `kubectl delete pod debug -n petclinic-{env}`.
+
+### Procedure: Rotate a secret
+
+**When:** A secret may be exposed, or on the team's rotation schedule
+**Who:** Someone allowed to run `terraform apply` for the environment, and a cluster admin
+**Time:** 15 minutes
+
+Both secrets are written by Terraform, so rotate them through Terraform. A value changed in the console or with `aws secretsmanager put-secret-value` is overwritten by the next apply. ESO copies Secrets Manager into Kubernetes every hour (`refreshInterval: 1h`), and the services read the Secret only at startup, so every rotation ends with a force-sync and a restart.
+
+| Secret (Secrets Manager) | Kubernetes Secret | Written by | Used by |
+|--------------------------|-------------------|-----------|---------|
+| `petclinic/{env}/rds-credentials` | `rds-credentials` | `terraform/modules/rds/` (`random_password.master`) | customers-service, visits-service, vets-service |
+| `petclinic/{env}/openai-api-key` | `openai-api-key` | `terraform/modules/secrets/` (`var.openai_api_key`) | genai-service |
+
+**Steps (RDS master password):**
+1. Set `TF_VAR_openai_api_key` with the usual method and check it ([terraform-ops.md §2](terraform-ops.md#2-before-any-terraform-command-set-tf_var_openai_api_key)).
+2. Plan a new password:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -target=module.rds -replace=module.rds.random_password.master -out plan.out)
+   ```
+   Expected: `module.rds.random_password.master` replaced, `module.rds.aws_db_instance.main` **updated in-place** (`~`, the password), and the secret version updated. **Stop** if `aws_db_instance.main` shows `-/+` (replacement).
+3. Apply, then wait until RDS is available again:
+   ```bash
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   aws rds wait db-instance-available --region eu-central-1 --db-instance-identifier petclinic-{env}-mysql
+   ```
+   From here until step 5, new database connections from the running pods fail; open connections keep working.
+4. Force ESO to sync now:
+   ```bash
+   kubectl annotate externalsecret rds-credentials -n petclinic-{env} force-sync="$(date +%s)" --overwrite
+   kubectl get externalsecret rds-credentials -n petclinic-{env}
+   ```
+   Expected: `externalsecret.external-secrets.io/rds-credentials annotated`, then `STATUS SecretSynced`, `READY True`.
+5. Restart the three database services:
+   ```bash
+   kubectl rollout restart deployment/customers-service deployment/visits-service deployment/vets-service -n petclinic-{env}
+   kubectl rollout status deployment/customers-service -n petclinic-{env} --timeout=5m
+   kubectl rollout status deployment/visits-service -n petclinic-{env} --timeout=5m
+   kubectl rollout status deployment/vets-service -n petclinic-{env} --timeout=5m
+   ```
+
+**Steps (OpenAI API key):**
+1. Create a new key in the OpenAI account. Keep the old key active until step 6.
+2. Set `TF_VAR_openai_api_key` to the **new** key with the hidden prompt. Do not load it from Secrets Manager: that returns the old key.
+   ```bash
+   read -rs -p "New OpenAI API key: " TF_VAR_openai_api_key && export TF_VAR_openai_api_key && echo
+   echo "${TF_VAR_openai_api_key:0:3}"
+   ```
+3. Plan and apply:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -target=module.secrets -out plan.out)
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   ```
+   Expected plan: `0 to add, 1 to change, 0 to destroy` (`aws_secretsmanager_secret_version.openai_api_key`).
+4. Force the sync, then check it:
+   ```bash
+   kubectl annotate externalsecret openai-api-key -n petclinic-{env} force-sync="$(date +%s)" --overwrite
+   kubectl get externalsecret openai-api-key -n petclinic-{env}
+   ```
+   Expected: `STATUS SecretSynced`, `READY True`.
+5. Restart genai-service:
+   ```bash
+   kubectl rollout restart deployment/genai-service -n petclinic-{env}
+   kubectl rollout status deployment/genai-service -n petclinic-{env} --timeout=5m
+   ```
+6. After the checks below pass, revoke the old key in the OpenAI account.
+
+**Verify:**
+- `./scripts/smoke-test.sh petclinic-{env}` exits `0` (RDS reads and writes through the gateway).
+- OpenAI key: the genai-service logs show no `401` since the restart (expected count `0`):
+  ```bash
+  kubectl logs deployment/genai-service -n petclinic-{env} --since=10m | grep -c " 401 " || true
+  ```
+
+**Rollback:**
+- RDS: the old password cannot be restored. If the services fail, check the ExternalSecret is synced (step 4) and restart them again (step 5).
+- OpenAI: repeat steps 2–5 with the old key, which still works until it is revoked.
+
+### Procedure: Destroy and recreate the stack
+
+**When:** Stop paying for an unused environment, or a disaster-recovery test
+**Who:** Someone allowed to run `terraform apply` for the environment, with approval (CLAUDE.md: no destroy without approval); a cluster admin for the `kubectl` steps
+**Time:** Destroy about 30 minutes; recreate about 15 minutes of Terraform plus about 1 hour of installs
+
+**What is destroyed:** `module.eks`, `module.karpenter` and `module.rds` only. **Never `module.dns` or `module.secrets`:** a new hosted zone gets new name servers (registrar change, certificate re-validation), and destroying the secrets module loses the OpenAI key. The VPC, ECR, GitHub OIDC and budget stay; they cost nothing or little.
+
+> **Data loss:** RDS has `skip_final_snapshot = true` (spec), so the database content is deleted. Take a manual snapshot first if it is needed: `aws rds create-db-snapshot --region eu-central-1 --db-instance-identifier petclinic-{env}-mysql --db-snapshot-identifier petclinic-{env}-manual-$(date +%Y%m%d)`.
+>
+> **Prod:** `rds_secret_recovery_window_days` is `30` in prod (dev: `0`). Destroying `module.rds` keeps the name `petclinic/prod/rds-credentials` reserved for 30 days, so recreating fails until the secret is restored (`aws secretsmanager restore-secret --secret-id petclinic/prod/rds-credentials --region eu-central-1`) and imported.
+
+The `kubectl` steps come first because these resources are created by controllers in the cluster, not by Terraform. If EKS is destroyed first, they are left behind in AWS and keep costing money.
+
+**Steps (destroy):**
+1. Delete the observability workloads, then their PVCs (the EBS volumes are deleted with them; reclaim policy `Delete`):
+   ```bash
+   kubectl delete deployment,daemonset --all -n monitoring
+   kubectl delete deployment --all -n tracing
+   kubectl delete pvc --all -n monitoring
+   kubectl delete pvc --all -n tracing
+   kubectl get pv
+   ```
+   Expected: the last command prints `No resources found`.
+2. Delete the Ingress, so the LB controller deletes the ALB, its target group and its security groups:
+   ```bash
+   kubectl delete -f k8s/base/ingress/ingress.yaml
+   aws elbv2 describe-load-balancers --region eu-central-1 --query 'LoadBalancers[?contains(LoadBalancerName, `petclini`)].LoadBalancerName' --output text
+   ```
+   Expected: the second command prints nothing (repeat it until it does, about 30 seconds).
+3. Delete the Karpenter NodePools, so Karpenter terminates its nodes:
+   ```bash
+   kubectl delete nodepool --all
+   kubectl get nodeclaims
+   ```
+   Expected: `No resources found`.
+4. Set `TF_VAR_openai_api_key` ([terraform-ops.md §2](terraform-ops.md#2-before-any-terraform-command-set-tf_var_openai_api_key); a placeholder is acceptable for a destroy plan), then plan the targeted destroy:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -destroy -target=module.eks -target=module.karpenter -target=module.rds -out plan.out)
+   ```
+   Expected: only `module.eks`, `module.karpenter` and `module.rds` resources (dev on 2026-12-16: `46 to destroy`: eks 26, karpenter 14, rds 6). **Stop** if any `module.dns`, `module.secrets`, `module.vpc`, `module.ecr` or `module.github_oidc` resource is listed.
+5. After review and approval, apply the saved plan:
+   ```bash
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   ```
+
+**Verify (destroy):**
+- No cluster, no database, and no leftover volumes or instances:
+  ```bash
+  aws eks list-clusters --region eu-central-1 --output text
+  aws rds describe-db-instances --region eu-central-1 --query 'DBInstances[].DBInstanceIdentifier' --output text
+  aws ec2 describe-volumes --region eu-central-1 --filters Name=status,Values=available --query 'Volumes[].VolumeId' --output text
+  aws ec2 describe-instances --region eu-central-1 --filters Name=tag-key,Values=karpenter.sh/nodepool Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output text
+  ```
+  Expected: `petclinic-{env}` is not listed in the first two, and the last two print nothing.
+
+**Steps (recreate, in bring-up order):**
+1. Set `TF_VAR_openai_api_key` to the **real** key ([terraform-ops.md §2](terraform-ops.md#2-before-any-terraform-command-set-tf_var_openai_api_key)), then plan and apply the environment:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -out plan.out)
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   ```
+   Expected: only the destroyed modules are added (dev: 46 resources, about 15 minutes).
+2. [Connect kubectl to the cluster](#procedure-connect-kubectl-to-a-cluster). `kubectl get nodes` shows the nodes `Ready`.
+3. AWS Load Balancer Controller:
+   ```bash
+   ./scripts/install-lb-controller.sh {env}
+   ```
+4. External Secrets Operator: [Install the External Secrets Operator](#procedure-install-the-external-secrets-operator) (steps up to the ClusterSecretStore). Then apply the namespaces **before** the ExternalSecrets, which target `petclinic-{env}`:
+   ```bash
+   kubectl apply -f k8s/base/namespaces.yaml
+   kubectl apply -f k8s/base/external-secrets/rds-credentials.yaml -f k8s/base/external-secrets/openai-api-key.yaml
+   kubectl get externalsecret -n petclinic-{env}
+   ```
+   Expected: both `SecretSynced`, `READY True`.
+5. Metrics Server:
+   ```bash
+   kubectl apply -f k8s/base/karpenter/metrics-server.yaml
+   ```
+6. Karpenter: check that `terraform output karpenter_role_arn` and `karpenter_queue_name` match `k8s/base/karpenter/karpenter-install.yaml`, run the `helm upgrade --install` command from that file, then apply the NodePool:
+   ```bash
+   kubectl apply -f k8s/base/karpenter/nodepool.yaml
+   ```
+7. ArgoCD and the applications: [Install ArgoCD](#procedure-install-argocd) (RBAC, AppProjects, then the Applications in startup order). Check every image tag in `helm-values/` exists in ECR first.
+8. NetworkPolicies and quotas: [Apply the NetworkPolicies](#procedure-apply-the-networkpolicies), [Apply the ResourceQuota and LimitRange](#procedure-apply-the-resourcequota-and-limitrange).
+9. Ingress and DNS: check that `terraform output -raw dns_certificate_arn` matches the certificate ARN in `k8s/base/ingress/ingress.yaml`, then apply the Ingress and point DNS at the new ALB:
+   ```bash
+   kubectl apply -f k8s/base/ingress/ingress.yaml
+   kubectl get ingress api-gateway -n petclinic-{env} -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; echo
+   ```
+   Set the printed hostname as `dns_alb_dns_name` in `terraform/environments/{env}/terraform.tfvars`, then:
+   ```bash
+   (cd terraform/environments/{env} && terraform plan -target=module.dns -out plan.out)
+   (cd terraform/environments/{env} && terraform apply plan.out)
+   ```
+   Expected plan: `0 to add, 1 to change, 0 to destroy` (the alias record).
+10. Observability: create the namespaces, then the two hand-made Secrets `grafana-admin` and `alertmanager-slack` in `monitoring` (commands in the headers of `k8s/base/observability/grafana.yaml` and `alertmanager.yaml`; never in Git), then the stack:
+    ```bash
+    kubectl apply -f k8s/base/observability/namespaces.yaml
+    ```
+    ```bash
+    kubectl apply -k k8s/base/observability
+    ```
+    FluentBit restarts once while Loki starts; that is expected.
+
+**Verify (recreate):**
+- `./scripts/smoke-test.sh petclinic-{env}` exits `0`.
+- `https://petclinic-{env}.{domain}` returns `200`, and `http://` redirects to `https://`.
+- Prometheus shows 5/5 targets `UP` (`http://localhost:9090/targets` through the port-forward) and Loki receives logs ([Access logs](#procedure-access-logs), Verify).
+
+**Rollback:**
+- Destroy: recreate with the steps above.
+- Recreate: if a step fails, fix it and continue from that step. Every step can be run again.
